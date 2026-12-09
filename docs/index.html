@@ -328,7 +328,7 @@ const CMD=[
  for:'Get two independent reviews of a change, and see where they disagree.',
  how:'Both families review the same diff blind, then each tries to knock down what only the other found. Advisory — it never merges or edits.',
  facts:['asks before posting','~10–20 min','ends with a report'],
- sub:'Works on your current branch or any pull request. What survives one model attacking the other’s finding is what reaches you.',
+ sub:'Works on your current branch or any pull request. Tell it what the change is meant to do and it checks that too. A finding the other model knocks down is listed with the fact that refutes it, never silently dropped.',
  steps:[
  {id:'0',ph:'set up',t:'Locate the tools',a:['coord'],d:'Resolves the wrapper and the report builder, and pins the review to its highest reasoning setting rather than inheriting whatever the session had.'},
  {id:'1',ph:'gather',t:'Work out what changed',a:['det'],
@@ -340,7 +340,7 @@ const CMD=[
  {id:'4',ph:'decide',t:'Sort agreements from singles',a:['det'],
   d:'Findings both models raised are treated as already corroborated. Findings only one raised go on to be challenged.'},
  {id:'5',ph:'review',t:'Each model attacks the other’s findings',a:['sol','sub'],par:1,
-  d:'One finding, the diff, and an instruction to disprove it. A challenge that fails to run counts as failing to disprove, so an infrastructure hiccup can never silently delete a real bug.'},
+  d:'One finding, the diff, and an instruction to disprove it, confirm it, or say it could not settle it. A disproof must name a fact you can check, and the finding then moves to a Refuted list with that fact rather than vanishing: the challenger is the model that missed it. A challenge that fails to run counts as failing to disprove.'},
  {id:'6',ph:'finish',t:'Build the report',a:['det'],
   d:'Ranked by severity and by whether both models saw it. The header names the models actually used, so a run where one was unavailable is visible on its face.'},
  {id:'7',ph:'finish',t:'Post to the pull request',a:['you'],

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  poolFindings, bucketFindings, rankFindings, applyRefutations, renderReport,
+  poolFindings, bucketFindings, rankFindings, applyRefutations, renderReport, refutedFindings, findingRecords,
 } from './review-synth.mjs';
 
 const mk = (o = {}) => ({
@@ -87,14 +87,14 @@ test('rank: Critical first, then agreed before single at same severity', () => {
   assert.deepEqual(r[1].raisedBy, ['claude', 'codex']);
 });
 
-test('refuted single dropped, agreed kept', () => {
+test('refuted single (with a fact) leaves the list, agreed kept', () => {
   const bucket = run([mk({ title: 'a' })], [mk({ title: 'b' })], null, null);
   const c = mk({ title: 'c' });
   const x = mk({ title: 'd' });
   const { pool } = poolFindings([c], [x]);
   const g = { groups: [[idOf(pool, 'c'), idOf(pool, 'd')]] };
   bucket.agreed = run([c], [x], g, g).agreed;
-  const ranked = applyRefutations(bucket, { s0: { refuted: true, reason: 'no' } });
+  const ranked = applyRefutations(bucket, { s0: { refuted: true, reason: 'no', fact: 'a.js:12 checks for null' } });
   const ids = ranked.map((f) => f.id).filter(Boolean);
   assert.ok(!ids.includes('s0'));
   assert.ok(ids.includes('s1'));
@@ -125,4 +125,29 @@ test('a refuter with no rating leaves the author\'s severity', () => {
   const [f] = applyRefutations(bucket, { s0: { refuted: false, reason: 'real' } });
   assert.equal(f.severity, 'Critical');
   assert.equal(f.severities, undefined);
+});
+
+test('a refutation without a fact does not remove the finding', () => {
+  const bucket = run([mk({ title: 'a' })], [], null, null);
+  const ranked = applyRefutations(bucket, { s0: { refuted: true, reason: 'looks fine' } });
+  assert.equal(ranked.length, 1);
+  assert.equal(ranked[0].refute, 'unsure');
+  assert.deepEqual(refutedFindings(bucket, { s0: { refuted: true, reason: 'looks fine' } }), []);
+});
+
+test('refuted findings are shown with the fact, not deleted', () => {
+  const bucket = run([mk({ title: 'a' })], [], null, null);
+  const refs = { s0: { refuted: true, reason: 'handled', fact: 'a.js:12 returns early on null' } };
+  const refuted = refutedFindings(bucket, refs);
+  const md = renderReport({}, applyRefutations(bucket, refs), refuted);
+  assert.match(md, /## Refuted/);
+  assert.match(md, /a\.js:12 returns early on null/);
+});
+
+test('findingRecords keeps every finding with what became of it', () => {
+  const bucket = run([mk({ title: 'a' }), mk({ title: 'b', file: 'b.js' })], [], null, null);
+  const refs = { s0: { refuted: false, confirmed: true, reason: 'real' }, s1: { refuted: true, reason: 'no', fact: 'b.js:3' } };
+  const recs = findingRecords({}, applyRefutations(bucket, refs), refutedFindings(bucket, refs));
+  assert.deepEqual(recs.map((r) => r.kind).sort(), ['confirmed', 'refuted']);
+  assert.equal(recs.find((r) => r.kind === 'refuted').refuteFact, 'b.js:3');
 });

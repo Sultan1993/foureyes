@@ -128,8 +128,11 @@ anyone does. It works on a branch and never merges or pushes without asking.
 
 Both families review the same diff from a **byte-identical prompt**, across
 correctness, security, performance, tests, API design and over-engineering. Then
-each tries to knock down what only the other found. What survives being attacked
-is what reaches you. Advisory throughout: it never merges, never edits, and never
+each tries to knock down what only the other found. A finding is knocked down
+only by a fact you can check, and even then it is listed under Refuted with that
+fact rather than deleted: the model attacking it is the one that missed it. Pass
+what the change is meant to do as text, and the reviewers check it against that
+goal too. Advisory throughout: it never merges, never edits, and never
 posts a comment without confirming.
 
 ### /foureyes-investigate

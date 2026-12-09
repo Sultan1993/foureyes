@@ -4,7 +4,9 @@ description: >
   Cross-model adversarial code review: Claude and Codex/Astra independently review
   a diff (local branch or a GitHub PR), disagreements are refuted by the other
   model, and findings are ranked by severity + cross-model agreement. Advisory
-  (never gates or merges). A two-model upgrade over /code-review.
+  (never gates or merges). A two-model upgrade over /code-review. It runs in a
+  fresh context: pass what the change is meant to do, and the spec path if there
+  is one, as text after the flags.
 context: fork
 agent: general-purpose
 model: opus
@@ -35,6 +37,9 @@ proceeds on the flags the user passed.
 - Flags: `--base <ref>`, `--post` (PR only), `--serial`, `--dimensions a,b,c`
   (default: all six — correctness, security, performance, tests, api-design,
   over-engineering).
+- Any other text is the INTENT: what the change is meant to do, and possibly a
+  spec path. The reviewers can only check a change against its goal if they are
+  told the goal.
 - Model flags (independent per side):
   - `--claude-model <fable|opus|sonnet|haiku>` — model for the Claude reviewer/refuter
     (default: **fable**, at `medium` effort pinned in both agent files). Pass it
@@ -90,6 +95,7 @@ DEF=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | se
 BASE=${BASE_OVERRIDE:-$(git merge-base "$DEF" HEAD)}
 HEAD=$(git rev-parse HEAD)
 RID="local-$(git rev-parse --short HEAD)"
+BRANCH=$(git symbolic-ref --quiet --short HEAD)
 ```
 PR (numeric arg N):
 ```bash
@@ -100,11 +106,16 @@ git worktree add -q "$WT" "slr-pr-N"
 BASE=$(git -C "$WT" merge-base "origin/$(jq -r .baseRefName /tmp/slr-pr.json)" HEAD)
 HEAD=$(git -C "$WT" rev-parse HEAD)
 RID="pr-N"
+BRANCH=$(jq -r .headRefName /tmp/slr-pr.json)
 ```
-Then put the run dir INSIDE the git directory, never in the worktree:
+Then put the run dir INSIDE the repository's shared git directory, never in the
+worktree:
 ```bash
-RUN="$(git rev-parse --git-dir)/foureyes-review/$RID"; mkdir -p "$RUN"
+RUN="$(git rev-parse --path-format=absolute --git-common-dir)/foureyes-review/$RID"; mkdir -p "$RUN"
 ```
+The shared (common) git dir, not `--git-dir`: from a linked worktree `--git-dir`
+is that worktree's own folder, deleted with it, and the run's record is what the
+ledger reads later.
 This plugin ships no `.gitignore` rule into consumer repos, so a worktree path
 leaves a stray untracked directory in every repo you review in — and a reviewer
 run should not show up in the diff of the thing being reviewed. Inside the git
@@ -114,7 +125,11 @@ If `git -C "$WT" diff --quiet "$BASE".."$HEAD"` → tell the user "nothing to re
 If BASE is empty / HEAD detached with no base → STOP and say that a `--base <ref>` is needed.
 
 ## Step 2 — Gather context (optional)
-- Local: newest of `docs/foureyes/specs/*.md`. Read it (cap ~4KB).
+- INTENT from the arguments, verbatim, first.
+- A spec only when it belongs to this change: the path the INTENT names, or a
+  `docs/foureyes/specs/*.md` the diff touches or a commit message in
+  `BASE..HEAD` names. Read it (cap ~4KB). Never the newest spec by date: an
+  unrelated spec makes the reviewers check the change against the wrong goal.
 - PR: title + body from `/tmp/slr-pr.json`; if the body references an issue (`#NN`), `gh issue view NN --json title,body`.
 - Concatenate into CONTEXT text (or "(none)").
 
@@ -134,7 +149,7 @@ Run BOTH concurrently (issue the Bash and Agent calls in ONE message):
 Parse each result to `{verdict, summary, findings}`:
 - Extract the first `{`…`}` JSON object (strip any stray prose/fence) and `JSON.parse`.
 - If Codex output is not valid JSON (e.g. `VERDICT: NEEDS-HUMAN`) → Codex is DOWN: set `codex = {findings: []}` and `note = "single-model, unverified (Codex unavailable)"`. Do the same defensively for Claude.
-Write `$RUN/claude.json` and `$RUN/codex.json` (each `{findings:[...]}`), and `$RUN/meta.json` = `{target, base, head, claudeModel:<--claude-model or "fable">, codexModel:<--codex-model or "gpt-6.2-astra">, note}` (so the report header names the models actually used).
+Write `$RUN/claude.json` and `$RUN/codex.json` (each `{findings:[...]}`), and `$RUN/meta.json` = `{target, base, head, branch:<BRANCH>, date:<YYYY-MM-DD>, claudeModel:<--claude-model or "fable">, codexModel:<--codex-model or "gpt-6.2-astra">, note}` (so the report header names the models actually used, and the ledger can later find where fixes landed).
 
 ## Step 4 — Both models mark duplicates, a script combines the marks
 Which findings are the same defect is a judgment, so neither you nor one model
@@ -179,18 +194,26 @@ FINDING: <the finding JSON>
 - `raisedBy == ["codex"]` → Claude refutes: `Agent` tool, `subagent_type: foureyes-refute-critic`, `prompt` = REFUTE_INPUT, and `model: <--claude-model or fable>` — always explicit.
 
 (Use the SAME `--claude-model` / `--codex-model` choices as Step 3 so each side is consistent between review and refute.)
-Run them in parallel (batch the calls). Parse each → `{refuted, reason, severity}`.
+Run them in parallel (batch the calls). Parse each → `{refuted, confirmed, reason, fact, severity}`.
 The refuter rates severity itself; a surviving single counts at the LOWER of its
 author's rating and the refuter's, so one model's inflated severity never tops
 the report unchecked.
-- If a refuter call still errors or is unparseable after the retry rule's three attempts → treat as NOT refuted (keep the finding at its author's severity; conservative on infra failure), and note it.
-Write `$RUN/refutations.json` = `{ "<id>": {refuted, reason, severity}, ... }`.
+
+**A refutation needs a fact, and a refuted finding is shown, never deleted.** The
+refuter is the model that missed the finding, so its word alone decides nothing.
+The script applies this, not you: a refutation with a `fact` moves the finding to
+the report's Refuted section, with the fact for the reader to check; one without
+a `fact` leaves it in the list, marked unconfirmed. Copy the replies as they are.
+- If a refuter call still errors or is unparseable after the retry rule's three attempts → leave its id out of the file: the finding stays at its author's severity, marked as not checked.
+Write `$RUN/refutations.json` = `{ "<id>": {refuted, confirmed, reason, fact, severity}, ... }`.
 
 ## Step 6 — Synthesize + deliver
 ```bash
 node "$SYNTH" render "$RUN/bucket.json" "$RUN/refutations.json" "$RUN" "$RUN/meta.json"
 ```
-This writes `$RUN/report.md` and prints the digest. Return the digest and the `report.md` path as your final message: that message is all the user sees.
+This writes `$RUN/report.md` and `$RUN/findings.json` (every finding and what
+became of it: the record `foureyes-ledger` reads later to see which findings were
+acted on), and prints the digest. Return the digest and the `report.md` path as your final message: that message is all the user sees.
 
 ## Step 7 — PR comments (only `--post`, PR mode)
 Posting is outward-facing, and this subagent cannot ask: the user typing `--post`

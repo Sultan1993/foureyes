@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { summarisePlans, summariseHistory, summariseInvestigations, median, classify, CODEX_ONLY } from './pipeline-stats.mjs';
+import { summarisePlans, summariseHistory, summariseInvestigations, median, classify, CODEX_ONLY, touchedNear, reviewRecords, summariseReviews } from './pipeline-stats.mjs';
+import { execFileSync } from 'node:child_process';
 
 const fence = (o) => '```json:metadata\n' + JSON.stringify(o) + '\n```';
 const planFile = (tasks) => {
@@ -218,4 +219,33 @@ test('investigation telemetry: predictions and outcomes from the report', () => 
   assert.deepEqual(s.predictions, { checked: 4, seen: 2, notSeen: 1 });
   assert.deepEqual(s.outcomes, { ESTABLISHED: { pending: 0, fixed: 1, wrong: 1 }, LIKELY: { pending: 1, fixed: 0, wrong: 0 } });
   assert.deepEqual(s.pending, [join(d, 'c.md')]);
+});
+
+test('touchedNear: a hunk within 3 lines counts, a far one does not', () => {
+  const d = '@@ -20,2 +20,2 @@\n-a\n-b\n+c\n+d\n';
+  assert.equal(touchedNear(d, 22), true);
+  assert.equal(touchedNear(d, 30), false);
+  assert.equal(touchedNear('@@ -40,0 +41,3 @@\n+x\n', 42), true); // insertion after 40
+});
+
+// A real repo: a review run at HEAD, then a fix near one finding and nothing near the other.
+test('reviewRecords: flagged lines changed afterwards count as acted on', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'ps-rev-'));
+  const g = (...a) => execFileSync('git', ['-C', repo, ...a], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+  g('init', '-q', '-b', 'main'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't');
+  writeFileSync(join(repo, 'a.js'), Array.from({ length: 50 }, (_, i) => `l${i + 1}`).join('\n') + '\n');
+  g('add', '.'); g('commit', '-qm', 'one');
+  const head = g('rev-parse', 'HEAD');
+  const run = join(repo, '.git', 'foureyes-review', 'local-x'); mkdirSync(run, { recursive: true });
+  writeFileSync(join(run, 'findings.json'), JSON.stringify({ meta: { head, branch: 'main' }, findings: [
+    { kind: 'refuted', file: 'a.js', line: 10, title: 'fixed later' },
+    { kind: 'agreed', file: 'a.js', line: 40, title: 'left alone' },
+  ] }));
+  assert.equal(reviewRecords(repo).every((r) => r.actedOn === null), true); // nothing landed yet
+  const lines = readFileSync(join(repo, 'a.js'), 'utf8').split('\n'); lines[10] = 'fix';
+  writeFileSync(join(repo, 'a.js'), lines.join('\n')); g('commit', '-qam', 'fix');
+  const recs = reviewRecords(repo);
+  assert.equal(recs.find((r) => r.title === 'fixed later').actedOn, true);
+  assert.equal(recs.find((r) => r.title === 'left alone').actedOn, false);
+  assert.deepEqual(summariseReviews(recs).kinds.refuted, { n: 1, acted: 1, not: 0, unknown: 0 });
 });

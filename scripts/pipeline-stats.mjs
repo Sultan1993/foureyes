@@ -7,6 +7,9 @@
 //              tier mix, wave width, sizing
 //   investigations — every <investigation>.telemetry.json: which scout angles
 //              lead to causes, and which model proposed the cause
+//   reviews  — <git common dir>/foureyes-review/*/findings.json: every finding a
+//              review raised, what became of it, and whether its lines changed
+//              afterwards (git reads only)
 //   history  — ~/.claude/projects/**.jsonl: every subagent dispatch, its model
 //              parameter, and its wall clock from timestamp deltas
 //
@@ -17,6 +20,7 @@
 // reaches that.
 import { readFileSync, readdirSync, statSync, createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
+import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseTasks, computeWaves, detectProblems } from '../skills/foureyes-brainstorm/lib/plan-viz.mjs';
@@ -195,6 +199,77 @@ export function summariseInvestigations(files) {
   return { runs, status, causeBy, causeRound, round2, appeals, refutes, predictions, outcomes, pending, ownReading, angles };
 }
 
+// ------------------------------------------------------------ reviews ------
+const git = (repo, args) => {
+  try { return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return null; }
+};
+
+// Does a -U0 diff (old side = the reviewed HEAD) touch lines near `line`?
+export function touchedNear(diff, line, slack = 3) {
+  for (const m of diff.matchAll(/^@@ -(\d+)(?:,(\d+))? \+/gm)) {
+    const a = Number(m[1]); const n = m[2] === undefined ? 1 : Number(m[2]);
+    const lo = a; const hi = n === 0 ? a + 1 : a + n - 1; // n=0: pure insertion after line a
+    if (hi >= line - slack && lo <= line + slack) return true;
+  }
+  return false;
+}
+
+function laterRef(repo, branch) {
+  for (const r of [branch && `refs/heads/${branch}`, branch && `refs/remotes/origin/${branch}`]) {
+    if (r && git(repo, ['rev-parse', '--verify', '-q', r])) return r;
+  }
+  const def = (git(repo, ['symbolic-ref', '-q', 'refs/remotes/origin/HEAD']) || '').trim();
+  return def || (git(repo, ['rev-parse', '--verify', '-q', 'refs/heads/main']) ? 'refs/heads/main' : null);
+}
+
+// true/false = the flagged lines did/did not change after the review; null = too
+// early (nothing landed yet) or not checkable. A proxy for "acted on", not proof.
+export function actedOn(repo, head, ref, f) {
+  if (!f.file || !f.line || !head || !ref) return null;
+  if (git(repo, ['cat-file', '-e', `${head}^{commit}`]) === null) return null;
+  const tip = (git(repo, ['rev-parse', ref]) || '').trim();
+  if (!tip || tip.startsWith(head)) return null;
+  const d = git(repo, ['diff', '-U0', head, tip, '--', f.file]);
+  return d === null ? null : touchedNear(d, f.line);
+}
+
+export function reviewRecords(repo) {
+  const common = (git(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir']) || '').trim();
+  if (!common) return [];
+  const dir = join(common, 'foureyes-review');
+  let runs; try { runs = readdirSync(dir); } catch { return []; }
+  const out = [];
+  for (const run of runs) {
+    let rec; try { rec = JSON.parse(readFileSync(join(dir, run, 'findings.json'), 'utf8')); } catch { continue; }
+    const meta = rec.meta || {};
+    const ref = laterRef(repo, meta.branch);
+    for (const f of rec.findings || []) out.push({ repo, run, date: meta.date, ...f, actedOn: actedOn(repo, meta.head, ref, f) });
+  }
+  return out;
+}
+
+export function summariseReviews(records) {
+  const kinds = {};
+  for (const r of records) {
+    const k = kinds[r.kind] ||= { n: 0, acted: 0, not: 0, unknown: 0 };
+    k.n += 1;
+    if (r.actedOn === true) k.acted += 1; else if (r.actedOn === false) k.not += 1; else k.unknown += 1;
+  }
+  return { runs: new Set(records.map((r) => `${r.repo}|${r.run}`)).size, findings: records.length, kinds };
+}
+
+function reportReviews(s) {
+  console.log(`\n═══ REVIEWS — ${s.runs} runs, ${s.findings} findings ═══\n`);
+  console.log(`${pad('kind', 12)}${lpad('n', 6)}${lpad('acted', 7)}${lpad('not', 6)}${lpad('early', 7)}`);
+  for (const k of ['agreed', 'confirmed', 'unsure', 'failed', 'refuted']) {
+    const x = s.kinds[k]; if (!x) continue;
+    console.log(`${pad(k, 12)}${lpad(x.n, 6)}${lpad(x.acted, 7)}${lpad(x.not, 6)}${lpad(x.unknown, 7)}`);
+  }
+  console.log('acted = the flagged lines changed after the review (a nearby fix, not proof); early = nothing');
+  console.log('landed yet. If refuted findings get acted on about as often as confirmed ones, the refuter');
+  console.log('is discarding real bugs. pipeline-stats --json prints every record, for an agent to learn from.');
+}
+
 function reportInvestigations(s) {
   const st = Object.entries(s.status).map(([k, n]) => `${n} ${k}`).join(', ');
   console.log(`\n═══ INVESTIGATIONS — ${s.runs} with telemetry (${st}) ═══\n`);
@@ -273,8 +348,19 @@ function reportHistory(h) {
   }
 }
 
-async function main(args) {
+async function main(argv) {
+  const args = argv.filter((a) => !a.startsWith('--'));
   const roots = args.length ? args : ['.'];
+  if (argv.includes('--json')) {
+    // For an agent learning from past runs: every review finding and every investigation, raw.
+    const investigations = roots.flatMap((r) => findTelemetry(r)).map((f) => {
+      let t = {}; try { t = JSON.parse(readFileSync(f, 'utf8')); } catch {}
+      let md = ''; try { md = readFileSync(f.replace(/\.telemetry\.json$/, '.md'), 'utf8'); } catch {}
+      return { report: f.replace(/\.telemetry\.json$/, '.md'), outcome: ((md.match(/^OUTCOME:\s*(.*)$/m) || [])[1] || 'pending').trim(), ...t };
+    });
+    console.log(JSON.stringify({ reviews: roots.flatMap((r) => reviewRecords(r)), investigations }, null, 1));
+    return;
+  }
   const files = roots.flatMap((r) => findPlans(r));
   if (files.length) reportPlans(summarisePlans(files));
   else console.log(`\nNo specs (and legacy plans) found under ${roots.join(', ')} (looked for *.md.tasks.json under foureyes/specs, superpowers/specs, foureyes/plans, superpowers/plans).`);
@@ -282,6 +368,10 @@ async function main(args) {
   const tel = roots.flatMap((r) => findTelemetry(r));
   if (tel.length) reportInvestigations(summariseInvestigations(tel));
   else console.log(`\nNo investigation telemetry found under ${roots.join(', ')} (looked for *.telemetry.json under foureyes/investigations).`);
+
+  const rv = roots.flatMap((r) => reviewRecords(r));
+  if (rv.length) reportReviews(summariseReviews(rv));
+  else console.log(`\nNo review records found in ${roots.join(', ')} (looked for findings.json under each repo's .git/foureyes-review).`);
 
   const h = await summariseHistory(join(homedir(), '.claude/projects'));
   if (h && h.dispatches) reportHistory(h);

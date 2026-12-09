@@ -29,7 +29,7 @@ sources, and only together do they cover the pipeline:
 | | source | needs |
 |---|---|---|
 | `sol-ledger` | critique logs the seams write | runs since the ledger shipped |
-| `pipeline-stats` | specs on disk (task sections), investigation telemetry and report outcomes (how often a diagnosis was right per status, which round found the cause, whether appeals and attacks change anything, which scout angles fed round 2) + `~/.claude/projects` transcripts | nothing for specs and transcripts; telemetry from investigations run since 1.5.0 |
+| `pipeline-stats` | specs on disk (task sections), investigation telemetry and report outcomes (how often a diagnosis was right per status, which round found the cause, whether appeals and attacks change anything, which scout angles fed round 2), review records (every finding each review raised, what became of it, and whether its lines changed afterwards) + `~/.claude/projects` transcripts | nothing for specs and transcripts; investigation telemetry and review records from runs since 1.4.6. `--json` prints every review finding and investigation, raw, for an agent to learn from |
 
 **With no arguments it reads `~/.claude/foureyes-repos`** — one path per line,
 `#` comments and `~` both fine — and falls back to the current directory if that

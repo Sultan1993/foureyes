@@ -78,16 +78,47 @@ export function rankFindings(findings) {
   ));
 }
 
+// A refutation removes a finding only when it names a fact the reader can check.
+// The refuter is the model that missed the finding, so its word alone is not enough.
+const isRefuted = (r) => !!(r && r.refuted && typeof r.fact === 'string' && r.fact.trim());
+
+// What became of each single: confirmed by the other model, unsure (it could
+// not settle it, or refuted without a fact), or failed (no usable answer).
+function refuteState(r) {
+  if (!r) return 'failed';
+  if (r.confirmed && !r.refuted) return 'confirmed';
+  return 'unsure';
+}
+
 export function applyRefutations(bucket, refutations = {}) {
   const survivors = bucket.single
-    .filter((s) => !(refutations[s.id] && refutations[s.id].refuted))
+    .filter((s) => !isRefuted(refutations[s.id]))
     .map((s) => {
-      const theirs = refutations[s.id] && refutations[s.id].severity;
-      if (!(theirs in SEVERITY_RANK)) return s; // no rating (or a failed refuter): the author's stands
+      const r = refutations[s.id];
+      const out = { ...s, refute: refuteState(r), ...(r && r.reason ? { refuteReason: r.reason } : {}) };
+      const theirs = r && r.severity;
+      if (!(theirs in SEVERITY_RANK)) return out; // no rating (or a failed refuter): the author's stands
       const other = s.raisedBy[0] === 'claude' ? 'codex' : 'claude';
-      return { ...s, severity: lowerOf(s.severity, theirs), severities: { [s.raisedBy[0]]: s.severity, [other]: theirs } };
+      return { ...out, severity: lowerOf(s.severity, theirs), severities: { [s.raisedBy[0]]: s.severity, [other]: theirs } };
     });
   return rankFindings([...bucket.agreed, ...survivors]);
+}
+
+export function refutedFindings(bucket, refutations = {}) {
+  return bucket.single
+    .filter((s) => isRefuted(refutations[s.id]))
+    .map((s) => ({ ...s, refute: 'refuted', refuteReason: refutations[s.id].reason, refuteFact: refutations[s.id].fact }));
+}
+
+// One record per finding, kept in the run dir: what the ledger reads later to see
+// which findings were acted on, and what an agent learning from reviews reads.
+export function findingRecords(meta, ranked, refuted) {
+  const kind = (f) => (f.agreed ? 'agreed' : f.refute);
+  return [...ranked, ...refuted].map((f) => ({
+    kind: kind(f), severity: f.severity, dimension: f.dimension, raisedBy: f.raisedBy,
+    file: f.file, line: f.line, title: f.title, why: f.why, failure_scenario: f.failure_scenario, fix: f.fix,
+    ...(f.refuteReason ? { refuteReason: f.refuteReason } : {}), ...(f.refuteFact ? { refuteFact: f.refuteFact } : {}),
+  }));
 }
 
 function counts(ranked) {
@@ -96,7 +127,13 @@ function counts(ranked) {
   return c;
 }
 
-export function renderReport(meta, ranked) {
+const REFUTE_NOTE = {
+  confirmed: (o) => `the other model (${o}) checked it and confirmed it`,
+  unsure: (o) => `the other model (${o}) could not settle it`,
+  failed: (o) => `the other model (${o}) failed to check it`,
+};
+
+export function renderReport(meta, ranked, refuted = []) {
   const c = counts(ranked);
   const out = [];
   out.push(`# foureyes-review — ${meta.target || 'diff'}`, '');
@@ -104,7 +141,7 @@ export function renderReport(meta, ranked) {
   out.push(`- Reviewers: Claude (${meta.claudeModel || 'fable'}) + Codex (${meta.codexModel || 'gpt-6.2-astra'})`);
   if (meta.note) out.push(`- Note: ${meta.note}`);
   out.push(`- Findings: ${c.Critical} Critical, ${c.Important} Important, ${c.Minor} Minor`, '');
-  if (!ranked.length) { out.push('_No surviving findings._'); return `${out.join('\n')}\n`; }
+  if (!ranked.length) out.push('_No surviving findings._', '');
   for (const f of ranked) {
     const tag = f.raisedBy.length === 2 ? 'both models' : f.raisedBy[0];
     out.push(`## [${f.severity}] ${f.title}`, '');
@@ -115,18 +152,30 @@ export function renderReport(meta, ranked) {
     out.push(`- **Why:** ${f.why}`);
     if (f.failure_scenario) out.push(`- **Failure:** ${f.failure_scenario}`);
     if (f.fix) out.push(`- **Fix:** ${f.fix}`);
+    if (f.refute && REFUTE_NOTE[f.refute]) {
+      const other = f.raisedBy[0] === 'claude' ? 'codex' : 'claude';
+      out.push(`- **Check:** ${REFUTE_NOTE[f.refute](other)}${f.refuteReason ? ` — ${f.refuteReason}` : ''}`);
+    }
+    out.push('');
+  }
+  if (refuted.length) {
+    out.push('## Refuted', '', 'Raised by one model; the other named a fact that rules it out. Check the fact if the finding looks right to you.', '');
+    for (const f of refuted) {
+      out.push(`- [${f.severity}] ${f.title} (\`${f.file}${f.line ? `:${f.line}` : ''}\`, ${f.raisedBy[0]}) — ${f.refuteReason} **Fact:** ${f.refuteFact}`);
+    }
     out.push('');
   }
   return `${out.join('\n')}\n`;
 }
 
-export function renderDigest(meta, ranked) {
+export function renderDigest(meta, ranked, refuted = []) {
   const c = counts(ranked);
   const top = ranked.slice(0, 5).map((f) => {
     const tag = f.raisedBy.length === 2 ? 'both' : f.raisedBy[0];
     return `  [${f.severity}] ${f.title} (${f.file}${f.line ? `:${f.line}` : ''}, ${tag})`;
   });
-  return [`foureyes-review: ${c.Critical} Critical, ${c.Important} Important, ${c.Minor} Minor`, ...top].join('\n');
+  const more = refuted.length ? [`  + ${refuted.length} refuted (listed with the fact in the report)`] : [];
+  return [`foureyes-review: ${c.Critical} Critical, ${c.Important} Important, ${c.Minor} Minor`, ...top, ...more].join('\n');
 }
 
 // ---- CLI ----
@@ -158,9 +207,11 @@ function main(argv) {
     const refutations = refutePath && refutePath !== '-' ? readJson(refutePath) : {};
     const meta = metaPath ? readJson(metaPath) : {};
     const ranked = applyRefutations(bucket, refutations);
+    const refuted = refutedFindings(bucket, refutations);
     mkdirSync(outDir, { recursive: true });
-    writeFileSync(`${outDir}/report.md`, renderReport(meta, ranked));
-    process.stdout.write(renderDigest(meta, ranked));
+    writeFileSync(`${outDir}/report.md`, renderReport(meta, ranked, refuted));
+    writeFileSync(`${outDir}/findings.json`, JSON.stringify({ meta, findings: findingRecords(meta, ranked, refuted) }, null, 1));
+    process.stdout.write(renderDigest(meta, ranked, refuted));
     return;
   }
   process.stderr.write('usage: review-synth.mjs pool <claude.json> <codex.json> <outDir>\n'

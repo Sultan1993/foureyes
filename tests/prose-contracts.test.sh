@@ -200,8 +200,10 @@ echo "--- run dirs never land in the worktree ---"
 # Both tools write run artifacts inside the git dir: this plugin ships no
 # .gitignore into consumer repos, so a worktree path leaves a stray directory in
 # every repo it touches — and for review, inside the diff being reviewed.
-check "15a review's run dir is under the git dir" \
-  'grep -q "git rev-parse --git-dir)/foureyes-review" "$RV"'
+# The COMMON git dir: a linked worktree's own git dir is deleted with it, and the
+# run's findings.json is what the ledger reads later.
+check "15a review's run dir is under the shared git dir" \
+  'grep -q "git rev-parse --path-format=absolute --git-common-dir)/foureyes-review" "$RV"'
 check "15b review no longer writes a bare worktree path" \
   '! grep -q "RUN=\"\.foureyes-review" "$RV"'
 check "15c build's run dir is under the git dir" \
@@ -430,6 +432,19 @@ check "31k proposers get the arguments verbatim" \
   'sed -n "/^## Step 2/,/^## Step 3/p" "$IV" | grep -q "DETAILS:"'
 check "31f the author may dispute a kill, once" \
   'has "$IV" "dispute a kill, once" && grep -q "APPEAL" "$AG/foureyes-investigator.md" && grep -q "APPEAL" "$AG/foureyes-investigate-critic.md"'
+
+echo "--- review: the model that missed a finding cannot delete it on its word ---"
+RF="$AG/foureyes-refute-critic.md"
+check "32a a refutation needs a checkable fact" \
+  '! has "$RF" "Default refuted=true" && grep -q "\"fact\"" "$RF" && grep -q "isRefuted" "$SK/foureyes-review/lib/review-synth.mjs"'
+check "32b refuted findings are shown, never deleted" \
+  'has "$RV" "a refuted finding is shown, never deleted" && grep -q "## Refuted" "$SK/foureyes-review/lib/review-synth.mjs"'
+# An unrelated newest spec made reviewers check the change against the wrong goal.
+check "32c review takes the change's intent, never the newest spec" \
+  'grep -q "INTENT" "$RV" && ! grep -q "newest of" "$RV"'
+# The record the ledger and a learning agent read: every finding and what became of it.
+check "32d every review leaves findings.json" \
+  'grep -q "findings.json" "$SK/foureyes-review/lib/review-synth.mjs" && grep -q "reviewRecords" "$ROOT/scripts/pipeline-stats.mjs"'
 
 echo "--- read-only agents stay read-only ---"
 for a in approach-critic investigate-critic spec-critic code-critic task-reviewer review-critic refute-critic dedupe-critic scout investigator investigator-deep; do
