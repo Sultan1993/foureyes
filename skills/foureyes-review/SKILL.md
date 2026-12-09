@@ -50,7 +50,7 @@ proceeds on the flags the user passed.
 
 ## Step 0 — Resolve plugin paths
 ```bash
-ROOT=$(ls -d ~/.claude/plugins/cache/*/foureyes/*/ 2>/dev/null | sort -V | tail -1)
+ROOT="${CLAUDE_PLUGIN_ROOT}"
 WRAP="$ROOT/scripts/codex-critic.sh"
 SYNTH="$ROOT/skills/foureyes-review/lib/review-synth.mjs"
 CODEX_MODEL=<--codex-model or gpt-6.2-astra>   # paste as a literal into every call below
@@ -59,7 +59,7 @@ Shell state does not survive between Bash calls, so an `export` here would be
 gone by Step 3 and the wrapper would silently run its own default (Sol at
 `high`). Put `CODEX_CRITIC_MODEL=<model> CODEX_CRITIC_EFFORT=medium` inline on
 every `"$WRAP"` call instead, as Steps 3 and 5 show.
-An empty `ROOT` is a broken install: STOP and say the plugin path did not resolve.
+A `$WRAP` that does not exist (`test -e`) is a broken install: STOP and say the plugin path did not resolve.
 
 **Every `"$WRAP"` call passes the Bash tool's `timeout: 600000`** (10 min, the
 tool maximum). The default is 120s; a `high`-effort review of a real diff, and

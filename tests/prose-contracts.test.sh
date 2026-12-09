@@ -393,6 +393,12 @@ check "28j the evidence loop is round-budgeted" \
 check "28k Sol rounds are priced by the ledger like every other seam" \
   'grep -q "## investigate · round" "$IV"'
 
+echo "--- skills use their own plugin's files ---"
+# Globbing the plugin cache for the newest version picked the wrong scripts under
+# --plugin-dir, side-by-side versions, or an update mid-session.
+check "30 no skill globs the plugin cache" \
+  '! grep -rq "plugins/cache" "$SK"'
+
 echo "--- read-only agents stay read-only ---"
 for a in approach-critic investigate-critic spec-critic code-critic task-reviewer review-critic refute-critic dedupe-critic scout investigator; do
   check "9 $a has no Write/Edit tool" \

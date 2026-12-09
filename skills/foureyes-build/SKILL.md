@@ -20,9 +20,9 @@ your job starts after that.
 
 ## Codex critic — how to run the code seam
 ```bash
-WRAP=$(ls -d ~/.claude/plugins/cache/*/foureyes/*/scripts/codex-critic.sh 2>/dev/null | sort -V | tail -1)
-VIZ=$(ls -d ~/.claude/plugins/cache/*/foureyes/*/skills/foureyes-brainstorm/lib/plan-viz.mjs 2>/dev/null | sort -V | tail -1)
-LEDGER=$(ls -d ~/.claude/plugins/cache/*/foureyes/*/scripts/sol-ledger.mjs 2>/dev/null | sort -V | tail -1)
+WRAP="${CLAUDE_PLUGIN_ROOT}/scripts/codex-critic.sh"
+VIZ="${CLAUDE_PLUGIN_ROOT}/skills/foureyes-brainstorm/lib/plan-viz.mjs"
+LEDGER="${CLAUDE_PLUGIN_ROOT}/scripts/sol-ledger.mjs"
 ```
 - Read-only: the wrapper runs `codex exec -s read-only`. All FIXING stays with
   the coordinator.
@@ -53,7 +53,7 @@ LEDGER=$(ls -d ~/.claude/plugins/cache/*/foureyes/*/scripts/sol-ledger.mjs 2>/de
   rules govern it. Never retry a deterministic failure the same way: an
   output-token-maximum overflow fails identically on every attempt.
   This covers implementer dispatches too — see the E3 table.
-- If either resolution above prints nothing, that is a broken install, not a
+- If any path above does not exist (`test -e`), that is a broken install, not a
   failed critic: STOP and say the plugin path did not resolve. Note that shell
   state does not survive between Bash calls — these are paths you READ once and
   PASTE as literals; an empty `"$WRAP"` in a LATER call is your own bookkeeping

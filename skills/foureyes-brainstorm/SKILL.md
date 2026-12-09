@@ -134,17 +134,17 @@ which means you must read the verdict body yourself rather than trust the gate.
    before retrying. Only promise the fallback when the variable is unset.
 2. Resolve the wrapper and the viz:
    ```bash
-   WRAP=$(ls -d ~/.claude/plugins/cache/*/foureyes/*/scripts/codex-critic.sh 2>/dev/null | sort -V | tail -1)
-   VIZ=$(ls -d ~/.claude/plugins/cache/*/foureyes/*/skills/foureyes-brainstorm/lib/plan-viz.mjs 2>/dev/null | sort -V | tail -1)
-   LEDGER=$(ls -d ~/.claude/plugins/cache/*/foureyes/*/scripts/sol-ledger.mjs 2>/dev/null | sort -V | tail -1)
+   WRAP="${CLAUDE_PLUGIN_ROOT}/scripts/codex-critic.sh"
+   VIZ="${CLAUDE_PLUGIN_ROOT}/skills/foureyes-brainstorm/lib/plan-viz.mjs"
+   LEDGER="${CLAUDE_PLUGIN_ROOT}/scripts/sol-ledger.mjs"
    ```
-   If ANY prints nothing, that is a broken install, not a failed critic: STOP
+   If ANY of these files does not exist (`test -e`), that is a broken install, not a failed critic: STOP
    and say the plugin path did not resolve. Never let it fall through to the
    degrade-and-continue rule at Step 1 — that rule is for a Codex that ran and
    failed, not for a wrapper that was never found.
    **Shell state does not survive between Bash calls.** These two are paths you
    READ once and PASTE as literals into every later command; `"$WRAP"` in a later
-   call expands to nothing. The emptiness check above is on THIS command's output,
+   call expands to nothing. The existence check above is on THIS command's paths,
    not on a later expansion — an empty expansion downstream is your own bookkeeping
    slip, and reporting it as a broken install sends the user to fix the wrong thing.
 3. Every Codex call runs at `high` effort — each is a fresh cold read, and at the

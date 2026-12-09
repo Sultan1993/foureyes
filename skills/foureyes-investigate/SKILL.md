@@ -35,9 +35,9 @@ Let the user stop you at the announce rather than at minute twenty.
 
 ## Step 0 — Preflight
 ```bash
-WRAP=$(ls -d ~/.claude/plugins/cache/*/foureyes/*/scripts/codex-critic.sh 2>/dev/null | sort -V | tail -1)
+WRAP="${CLAUDE_PLUGIN_ROOT}/scripts/codex-critic.sh"
 ```
-Empty is a broken install: STOP and say the plugin path did not resolve. Shell
+A `$WRAP` that does not exist (`test -e`) is a broken install: STOP and say the plugin path did not resolve. Shell
 state does not survive between Bash calls — read this once and paste it as a
 literal into every later command.
 

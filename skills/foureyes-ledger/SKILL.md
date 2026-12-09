@@ -17,11 +17,11 @@ only thing that says whether any of them earned it.
 
 ## Run it
 ```bash
-S=$(ls -d ~/.claude/plugins/cache/*/foureyes/*/scripts 2>/dev/null | sort -V | tail -1)
+S="${CLAUDE_PLUGIN_ROOT}/scripts"
 node "$S/sol-ledger.mjs"     <repo paths, or nothing for the list>   # Sol: value and price
 node "$S/pipeline-stats.mjs" <repo paths, or nothing for cwd>        # specs + dispatch history
 ```
-Empty `S` is a broken install: STOP and say the plugin path did not resolve.
+An `S` that does not exist (`test -d`) is a broken install: STOP and say the plugin path did not resolve.
 
 Run **both** unless asked for one. They answer different questions from different
 sources, and only together do they cover the pipeline:
