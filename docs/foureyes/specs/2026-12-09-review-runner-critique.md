@@ -40,3 +40,12 @@
 - [Critical] fixed — pinned prose and wrapper test labels missing or too weak
 - [Critical] fixed — docs said "most recent spec" and "asks before posting"
 - [Important] fixed — tokens in accepted model answers were saved unredacted
+
+## code · round 2 · 2026-12-09 · 209s
+- [Critical] fixed — Codex trust key used the logical path; a symlinked worktree (macOS /tmp) kept project trust
+- [Critical] fixed — a token written with JSON \u escapes survived redaction once decoded
+- [Critical] fixed — prior entries without file, severity or line reached the reviewers as undefined
+- [Critical] fixed — explicit null accepted for confirmed (line: null kept: it means a file-level finding)
+- [Critical] intentional — stderr cap counts characters, not bytes; it only bounds log size
+- [Important] fixed — refuter prompt still told the model to cd before git diff, which dontAsk denies
+- [Important] fixed — stats test never checked the printed prior row

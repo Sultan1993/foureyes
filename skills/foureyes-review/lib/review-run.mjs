@@ -117,7 +117,7 @@ export function okMarks(x, pool) {
 // A refutation without a fact is a valid answer: review-synth lists it as unsure.
 export function okRefute(v) {
   return !!v && typeof v.refuted === 'boolean' && str(v.reason) && sev(v.severity)
-    && (v.confirmed == null || typeof v.confirmed === 'boolean');
+    && (!('confirmed' in v) || typeof v.confirmed === 'boolean');
 }
 
 // Up to ATTEMPTS tries. An answer counts only from a process that exited 0 on its own and whose first
@@ -128,7 +128,7 @@ export async function attempt(label, fn, usable, log) {
     const r = await fn();
     if (!r) return null;
     const v = r.code === 0 && !r.signal && !r.timedOut ? firstJson(redact(r.out)) : null;
-    if (v && usable(v)) return v;
+    if (v && usable(v)) return JSON.parse(redact(JSON.stringify(v))); // \u-escaped tokens only appear once decoded
     const how = r.timedOut ? 'timeout' : r.signal ?? `exit ${r.code}`;
     log(`${label}: try ${i} of ${ATTEMPTS} failed (${how}; ${redact((r.out || r.err).trim().split('\n')[0]).slice(0, 200)})`);
   }
@@ -190,9 +190,9 @@ function scopedRuns(runsDir, scope) {
 }
 
 const PRIOR_KINDS = ['agreed', 'confirmed', 'unsure', 'failed'];
-// A prior entry: key and title are required; file, line, severity and head are checked when given.
-const okPrior = (p) => !!p && str(p.key) && str(p.title) && (p.file == null || typeof p.file === 'string')
-  && (p.line == null || typeof p.line === 'number') && (p.severity == null || sev(p.severity))
+// A prior entry: key, title, file, severity and line (a number or null) are required; head is an optional string.
+const okPrior = (p) => !!p && str(p.key) && str(p.title) && typeof p.file === 'string'
+  && (p.line === null || typeof p.line === 'number') && sev(p.severity)
   && (p.head == null || typeof p.head === 'string');
 export function priorFromRuns(runsDir, scope) {
   return scopedRuns(runsDir, scope).flatMap(({ name, meta, findings }) => findings
@@ -211,7 +211,7 @@ function readPrior(file) {
   try { prior = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { throw new Error(`--prior ${file}: ${e.message}`); }
   const keys = new Set();
   if (!Array.isArray(prior) || !prior.every((p) => okPrior(p) && !keys.has(p.key) && !!keys.add(p.key))) {
-    throw new Error(`--prior ${file}: want a JSON array of entries with a non-empty key and title (unique keys), and when given a string file and head, a number line and a severity of ${Object.keys(SEVERITY_RANK).join(', ')}`);
+    throw new Error(`--prior ${file}: want a JSON array of entries with a non-empty key and title (unique keys), a string file, a number or null line, a severity of ${Object.keys(SEVERITY_RANK).join(', ')}`);
   }
   return prior;
 }

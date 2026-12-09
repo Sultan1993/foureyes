@@ -95,7 +95,7 @@ exact format specified above — no preamble, no text after it."
 args=(exec -s read-only -c model_reasoning_effort="$EFFORT")
 [ -n "$MODEL" ] && args+=(-m "$MODEL")
 case "$critic" in review|refute|dedupe)
-  wd="$(pwd)"; wd=${wd//\\/\\\\}; wd=${wd//\"/\\\"}   # the path is a TOML basic-string key: escape \ and "
+  wd="$(pwd -P)"; wd=${wd//\\/\\\\}; wd=${wd//\"/\\\"}   # the path is a TOML basic-string key: escape \ and "
   args+=(-c "projects={\"$wd\"={trust_level=\"untrusted\"}}" -c approval_policy="never") ;;
 esac
 args+=(-)

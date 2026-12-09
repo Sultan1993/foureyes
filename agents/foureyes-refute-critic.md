@@ -15,7 +15,7 @@ REFUTE it: is it actually wrong, already handled, out of scope, or a false
 positive? Investigate the real code before deciding.
 
 ## Inputs (in your assignment block)
-- WORKTREE, BASE_SHA, HEAD_SHA — the change range (cd in; `git diff` to read it).
+- WORKTREE, BASE_SHA, HEAD_SHA — the change range. Your working directory is already the worktree; run git commands directly (`git diff` to read it), never `cd <WORKTREE> && …`.
 - FINDING — the finding JSON to test.
 
 ## How to judge

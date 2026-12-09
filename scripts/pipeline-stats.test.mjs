@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { summarisePlans, summariseHistory, summariseInvestigations, median, classify, CODEX_ONLY, touchedNear, reviewRecords, summariseReviews } from './pipeline-stats.mjs';
+import { summarisePlans, summariseHistory, summariseInvestigations, median, classify, CODEX_ONLY, touchedNear, reviewRecords, summariseReviews, reportReviews } from './pipeline-stats.mjs';
 import { execFileSync } from 'node:child_process';
 
 const fence = (o) => '```json:metadata\n' + JSON.stringify(o) + '\n```';
@@ -257,4 +257,8 @@ test('prior records are reported as their own kind', () => {
   ]);
   assert.deepEqual(s.kinds.prior, { n: 1, acted: 0, not: 1, unknown: 0 });
   assert.equal(s.kinds.refuted.n, 1);
+  const lines = [], log = console.log; console.log = (l) => lines.push(l);
+  try { reportReviews(s); } finally { console.log = log; }
+  const rows = lines.map((l) => l.split(/\s+/)[0]);
+  assert.ok(rows.indexOf('prior') > rows.indexOf('refuted') && rows.includes('refuted'));
 });

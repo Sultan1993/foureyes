@@ -258,7 +258,7 @@ export function summariseReviews(records) {
   return { runs: new Set(records.map((r) => `${r.repo}|${r.run}`)).size, findings: records.length, kinds };
 }
 
-function reportReviews(s) {
+export function reportReviews(s) {
   console.log(`\n═══ REVIEWS — ${s.runs} runs, ${s.findings} findings ═══\n`);
   console.log(`${pad('kind', 12)}${lpad('n', 6)}${lpad('acted', 7)}${lpad('not', 6)}${lpad('early', 7)}`);
   for (const k of ['agreed', 'confirmed', 'unsure', 'failed', 'refuted', 'prior']) {

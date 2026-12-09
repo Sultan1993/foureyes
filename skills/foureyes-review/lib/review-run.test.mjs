@@ -173,7 +173,7 @@ test('Minor singles are not refuted from round 3', async () => {
 test('a finding both markers tie to a prior becomes kind prior', async () => {
   const prior = [
     { key: 'local-old#1', file: 'a.js', line: 10, severity: 'Important', title: 'old bug', head: BASE },
-    { key: 'local-old#2', file: 'b.js', severity: 'Minor', title: 'never fixed' },
+    { key: 'local-old#2', file: 'b.js', line: null, severity: 'Minor', title: 'never fixed' },
   ];
   const twice = scenario({ 'claude.review': found('anything') });
   writeFileSync(join(twice.dir, 'prior-in.json'), JSON.stringify([prior[0], prior[0]]));
@@ -255,7 +255,7 @@ test('a malformed answer is retried', async () => {
   for (const f of [null, { severity: 'constructor', title: 't', file: 'a' }, { severity: 'Minor', title: ' ', file: 'a' }, { severity: 'Minor', title: 't' }, { severity: 'Minor', title: 't', file: 'a', line: '3' }]) assert.equal(okFinding(f), false);
   assert.ok(okFindings({ findings: [] }) && !okFindings({ findings: [{}] }) && !okFindings({}) && !okFindings(null));
   assert.ok(okRefute({ refuted: true, reason: 'r', severity: 'Minor' }) && okRefute({ refuted: false, confirmed: true, reason: 'r', severity: 'Critical', fact: 'f' }));
-  for (const v of [null, { refuted: 'no', reason: 'r', severity: 'Minor' }, { refuted: true, reason: '', severity: 'Minor' }, { refuted: true, reason: 'r' }, { refuted: true, reason: 'r', severity: 'Minor', confirmed: 'yes' }]) assert.equal(okRefute(v), false);
+  for (const v of [null, { refuted: 'no', reason: 'r', severity: 'Minor' }, { refuted: true, reason: '', severity: 'Minor' }, { refuted: true, reason: 'r' }, { refuted: true, reason: 'r', severity: 'Minor', confirmed: 'yes' }, { refuted: true, reason: 'r', severity: 'Minor', confirmed: null }]) assert.equal(okRefute(v), false);
 });
 
 test('valid JSON from a process that exits nonzero is not an answer', async () => {
@@ -524,19 +524,34 @@ test('a flag without its value and a malformed prior entry end the run before an
   assert.ok(!existsSync(flags.runDir));
   await refused(scenario(), ['--target'], /missing value: --target/);
   const good = { key: 'local-old#1', file: 'a.js', line: 10, severity: 'Important', title: 'old bug', head: BASE };
-  for (const wrong of [{ file: 7 }, { line: '10' }, { severity: 'Huge' }, { head: 7 }, { title: '' }, { key: undefined }]) {
+  for (const wrong of [{ file: 7 }, { line: '10' }, { severity: 'Huge' }, { head: 7 }, { title: '' }, { key: undefined }, { file: undefined }, { severity: undefined }, { line: undefined }]) {
     const s = scenario({ 'claude.review': found('alpha leak') });
     writeFileSync(join(s.dir, 'prior-in.json'), JSON.stringify([{ ...good, ...wrong }]));
     await refused(s, ['--prior', join(s.dir, 'prior-in.json')], /^review-run: --prior .*prior-in\.json: want a JSON array/);
   }
-  // the optional fields may be absent or null
+  // only head is optional, and line may be null
   const ok = scenario({ 'claude.review': found('alpha leak') });
-  writeFileSync(join(ok.dir, 'prior-in.json'), JSON.stringify([{ key: 'k#1', title: 'old bug', line: null }]));
+  writeFileSync(join(ok.dir, 'prior-in.json'), JSON.stringify([{ key: 'k#1', title: 'old bug', file: 'a.js', severity: 'Minor', line: null }]));
   assert.equal((await cli('run', ...ok.flags, '--prior', join(ok.dir, 'prior-in.json'))).code, EXIT.complete);
   // and `prior` never prints an entry `run` would refuse: an old record with such a field is left out
   const runs = join(TMP, 'runs-odd');
   record(runs, 'local-old', { branch: 'feat', head: 'h' }, [rec('agreed', 'odd line', { line: '10-12' }), rec('agreed', 'kept')]);
   assert.deepEqual(priorFromRuns(runs, 'branch:feat'), [entry('local-old#2', 'kept', 'h')]);
+});
+
+test('a token written with \\u escapes is redacted once decoded', async () => {
+  const esc = [...'sk-ant-abc123-XYZ'].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`).join('');
+  const s = scenario({ 'claude.review': { text: `{"findings":[{"severity":"Important","dimension":"correctness","file":"a.js","line":10,"title":"leak ${esc}","why":"w","failure_scenario":"f","fix":"x"}]}` } });
+  const r = await cli('run', ...s.flags);
+  assert.equal(r.code, EXIT.complete);
+  assert.match(r.out, /leak \[token\]/);
+  assert.doesNotMatch(r.out + r.err + Object.values(snapshot(s.runDir)).join('') + s.calls('codex', 'refute').map((c) => c.stdin).join(''), /sk-ant-/);
+});
+
+test('a refute answer with confirmed: null is retried', async () => {
+  const s = scenario({ 'claude.review': found('alpha leak'), 'codex.refute': [{ json: { refuted: false, confirmed: null, reason: 'r', severity: 'Important' } }, {}] });
+  assert.equal((await cli('run', ...s.flags)).code, EXIT.complete);
+  assert.ok(s.calls('codex', 'refute').length >= 2);
 });
 
 test('a token in a model answer reaches no run file and no output', async () => {

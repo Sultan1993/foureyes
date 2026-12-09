@@ -14,7 +14,7 @@ ok()   { PASS=$((PASS+1)); echo "  ok  - $1"; }
 bad()  { FAIL=$((FAIL+1)); echo "  FAIL - $1"; }
 check(){ if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 
-WS="$(mktemp -d)"
+WS="$(cd "$(mktemp -d)" && pwd -P)"   # physical: the script reports pwd -P
 trap 'rm -rf "$WS"' EXIT
 cd "$WS"
 
@@ -191,6 +191,12 @@ run review
 cd "$WS"
 WANT='projects={"'"$WS"'/q\"uo\\te"={trust_level="untrusted"}}'
 check "13c a quote or backslash in the path is escaped in the TOML key" 'grep -qxF -- "$WANT" args.txt'
+
+LINK="$(dirname "$WS")/link-$$"; ln -s "$WS" "$LINK"; cd "$LINK"   # logical cwd is a symlink
+run review
+cd "$WS"; rm -f "$LINK"
+PHYS="$(cd "$WS" && pwd -P)"
+check "13d a symlinked working directory yields the physical path" 'grep -qxF -- "projects={\"$PHYS\"={trust_level=\"untrusted\"}}" args.txt'
 
 echo
 echo "codex-critic.test.sh: $PASS passed, $FAIL failed"
