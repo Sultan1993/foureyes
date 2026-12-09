@@ -203,3 +203,19 @@ test('investigation telemetry: rounds, appeals and checked refutations', () => {
   assert.equal(s.ownReading, 1);
   assert.deepEqual(s.angles.recent, { runs: 1, found: 1, findings: 1, cited: 1, cause: 1 });
 });
+
+test('investigation telemetry: predictions and outcomes from the report', () => {
+  const d = mkdtempSync(join(tmpdir(), 'ps-inv3-'));
+  const a = join(d, 'a.telemetry.json'), b = join(d, 'b.telemetry.json'), c = join(d, 'c.telemetry.json');
+  const h = (prediction, cause) => ({ by: 'both', round: 1, basedOn: [], test: 'SURVIVES', appeal: null, refute: 'none', prediction, cause });
+  writeFileSync(a, JSON.stringify({ v: 3, status: 'ESTABLISHED', rounds: 1, angles: {}, hypotheses: [h('seen', true), h('not seen', false)] }));
+  writeFileSync(join(d, 'a.md'), '# x\nSTATUS: ESTABLISHED\nOUTCOME: fixed by abc1234\n');
+  writeFileSync(b, JSON.stringify({ v: 3, status: 'ESTABLISHED', rounds: 1, angles: {}, hypotheses: [h('seen', true)] }));
+  writeFileSync(join(d, 'b.md'), '# y\nOUTCOME: wrong — symptom came back\n');
+  writeFileSync(c, JSON.stringify({ v: 3, status: 'LIKELY', rounds: 1, angles: {}, hypotheses: [h('inconclusive', true), h('none', false)] }));
+  writeFileSync(join(d, 'c.md'), '# z\nOUTCOME: pending\n');
+  const s = summariseInvestigations([a, b, c]);
+  assert.deepEqual(s.predictions, { checked: 4, seen: 2, notSeen: 1 });
+  assert.deepEqual(s.outcomes, { ESTABLISHED: { pending: 0, fixed: 1, wrong: 1 }, LIKELY: { pending: 1, fixed: 0, wrong: 0 } });
+  assert.deepEqual(s.pending, [join(d, 'c.md')]);
+});

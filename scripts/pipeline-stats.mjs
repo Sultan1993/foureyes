@@ -155,11 +155,18 @@ export function summariseInvestigations(files) {
   const angles = {}, status = {}, causeBy = {}, causeRound = {};
   const appeals = { kills: 0, disputed: 0, overturned: 0, overturnedCause: 0 };
   const refutes = { attacked: 0, claimed: 0, held: 0 };
+  const predictions = { checked: 0, seen: 0, notSeen: 0 };
+  const outcomes = {}, pending = [];
   let runs = 0, ownReading = 0, round2 = 0;
   for (const f of files) {
     let t; try { t = JSON.parse(readFileSync(f, 'utf8')); } catch { continue; }
     runs += 1;
     status[t.status] = (status[t.status] || 0) + 1;
+    // OUTCOME lives in the report, where build and people edit it after the run.
+    let md = ''; try { md = readFileSync(f.replace(/\.telemetry\.json$/, '.md'), 'utf8'); } catch {}
+    const oc = (md.match(/^OUTCOME:\s*(\w+)/m) || [])[1] || 'pending';
+    (outcomes[t.status] ||= { pending: 0, fixed: 0, wrong: 0 })[oc in outcomes[t.status] ? oc : 'pending'] += 1;
+    if (oc === 'pending' && t.status !== 'NOT ESTABLISHED') pending.push(f.replace(/\.telemetry\.json$/, '.md'));
     if ((t.rounds || 1) > 1) round2 += 1;
     for (const [a, n] of Object.entries(t.angles || {})) {
       const x = angles[a] ||= { runs: 0, found: 0, findings: 0, cited: 0, cause: 0 };
@@ -167,6 +174,7 @@ export function summariseInvestigations(files) {
     }
     const hs = t.hypotheses || [];
     for (const h of hs) {
+      if (h.prediction && h.prediction !== 'none') { predictions.checked += 1; if (h.prediction === 'seen') predictions.seen += 1; if (h.prediction === 'not seen') predictions.notSeen += 1; }
       if (h.refute) { refutes.attacked += 1; if (h.refute !== 'none') refutes.claimed += 1; if (h.refute === 'held') refutes.held += 1; }
       if (!h.appeal) continue;
       appeals.kills += 1;
@@ -184,7 +192,7 @@ export function summariseInvestigations(files) {
       for (const a of as) angles[a].cause += 1;
     }
   }
-  return { runs, status, causeBy, causeRound, round2, appeals, refutes, ownReading, angles };
+  return { runs, status, causeBy, causeRound, round2, appeals, refutes, predictions, outcomes, pending, ownReading, angles };
 }
 
 function reportInvestigations(s) {
@@ -194,10 +202,17 @@ function reportInvestigations(s) {
   console.log(`needed round 2 (scouts): ${s.round2} · cause found in ${rd}`);
   const ap = s.appeals;
   console.log(`kills: ${ap.kills} · disputed by the author: ${ap.disputed} · overturned on re-test: ${ap.overturned} (${ap.overturnedCause} became the cause)`);
+  for (const [st, o] of Object.entries(s.outcomes)) {
+    console.log(`${pad(st, 16)} fixed ${o.fixed} · wrong ${o.wrong} · pending ${o.pending}`);
+  }
+  const pr = s.predictions;
+  console.log(`predictions checked: ${pr.checked} · seen ${pr.seen} · not seen ${pr.notSeen}`);
   const rf = s.refutes;
   console.log(`attacked survivors: ${rf.attacked} · disproof claimed: ${rf.claimed} · held when checked: ${rf.held}`);
   console.log('Scouts earn their place only if round 2 finds causes; the appeal only if it overturns kills;');
-  console.log('the attack only if its disproofs hold.\n');
+  console.log('the attack only if its disproofs hold. "wrong" on an ESTABLISHED run is the number that matters.');
+  for (const f of s.pending) console.log(`  outcome pending: ${f}`);
+  console.log('');
   console.log(`${pad('angle', 12)}${lpad('runs', 6)}${lpad('found', 7)}${lpad('facts', 7)}${lpad('cited', 7)}${lpad('→cause', 8)}`);
   for (const [a, x] of Object.entries(s.angles).sort((p, q) => q[1].cause - p[1].cause || q[1].cited - p[1].cited)) {
     console.log(`${pad(a, 12)}${lpad(x.runs, 6)}${lpad(x.found, 7)}${lpad(x.findings, 7)}${lpad(x.cited, 7)}${lpad(x.cause, 8)}`);

@@ -396,6 +396,13 @@ If it now fails, that is a finding, not a formality: fix and re-run rather than
 reporting a stale pass.
 
 ## Step F — Finish
+**If the brief was a foureyes-investigate report** (a path under
+`docs/foureyes/investigations/`), once the verification below has passed, change
+its `OUTCOME: pending` line to `OUTCOME: fixed by <short sha of the last fix
+commit>` and commit that one line on the same branch. It is how the ledger learns
+whether investigations are right; if the symptom survives the fix, the line gets
+`wrong — <why>` by hand later.
+
 Report what landed — branch, commits, and the verification evidence: the exact
 command you ran, its exit status, and the failure count, from the run that
 included the LAST change. Carry each task's acceptance criteria through as

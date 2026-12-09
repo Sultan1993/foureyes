@@ -8,7 +8,9 @@ description: >
   everything, scouts sweep from six angles and both try again. Produces a cause with its
   evidence — or an honest "not established" plus what is now ruled out. Diagnoses
   only: it never changes code and never commits. The one thing it writes is its
-  own report. Flags:
+  own report. It runs in a fresh context and sees only its arguments: pass
+  everything known — the exact error text, stack trace or logs, the repro, when
+  it started, and what has already been tried. Flags:
   --skip-critics (Sol never runs), --angles a,b,c.
 context: fork
 agent: general-purpose
@@ -39,7 +41,7 @@ shell state does not survive between Bash calls and the wrapper's own default is
 **This command changes NO CODE.** No fixes, no edits to anything that runs, no
 commits, no branches. The only files it creates are its own report and critique
 log under `docs/foureyes/investigations/` — those are the deliverable, not a
-side effect, and Step 6 requires them. Nothing else in the tree is touched.
+side effect, and Step 7 requires them. Nothing else in the tree is touched.
 
 If the user wants the fix, they hand the conclusion to `foureyes-build` as a
 brief, which keeps the fix inside the pipeline instead of around it.
@@ -89,6 +91,11 @@ to start: both proposers read the code for themselves, and Step 4 widens the
 search when they miss. Asking the user to sharpen it first is asking them to do
 the investigation.
 
+Keep the arguments themselves, verbatim, as DETAILS: the proposers get them in
+full, because an error string or a stack frame is worth more than any summary of
+it. Anything the caller says was already tried or ruled out goes on the RULED
+OUT list from the start, so nobody spends a hypothesis on it again.
+
 Record two things, because they change what is possible rather than what is
 likely:
 - **Is there a reproduction?** If yes, note the exact command. If no, say so —
@@ -96,7 +103,7 @@ likely:
 - **When did it start, if known?** A date or a release turns `git log` from a
   haystack into a range.
 
-## Step 2 — Two proposers, blind, from the symptom alone
+## Step 2 — Two proposers, blind, no scouts first
 
 Issue BOTH in ONE message. Neither input mentions the other model, and no scout
 runs first: each proposer does its own reading. On six established
@@ -107,7 +114,8 @@ The breadth scouts bring is kept for Step 4, when a first round has missed.
 ```bash
 # Sol. NOT a seam: pass no CODEX_CRITIC_ROUND and expect no GATE line.
 printf '%s\n' "PROPOSE" "SYMPTOM: <one line>" "REPRO: <command or 'none'>" \
-  "STARTED: <when, or 'unknown'>" \
+  "STARTED: <when, or 'unknown'>" "" "DETAILS:" "<the arguments, verbatim>" \
+  "" "RULED OUT:" "<what the caller already tried or eliminated, or 'none'>" \
   | CODEX_CRITIC_MODEL=gpt-6.2-astra CODEX_CRITIC_EFFORT=medium "$WRAP" investigate
 ```
 …and `subagent_type: foureyes-investigator`, `model: fable`, same content, as Assignment
@@ -179,7 +187,7 @@ When something reached `SURVIVES`, go to Step 5. When nothing did, go to Step 4.
 ## Step 4 — Nothing survived: scouts widen, both models try again
 
 Only when nothing is left standing: no hypothesis reached `SURVIVES` in Step 3
-(after the appeals), or Step 5 killed every survivor. Either way the kills go on
+(after the appeals), or Steps 5 and 6 killed every survivor. Either way the kills go on
 the ruled-out list the proposers get below.
 
 **Budget: at most 2 rounds of hypothesise-then-test.** This is the second and
@@ -211,18 +219,23 @@ thing making two of them worth more than one.
 
 Number every scout finding `<angle>-<n>` in the order the scout listed it
 (`recent-1`, `recent-2`, `deps-1`, …). Then send both proposers Step 2's two
-calls again, adding everything round one ruled out and the numbered findings:
+calls again, adding everything ruled out so far and the numbered findings.
+**Round two runs at `high`**: it only happens when round one missed, which is
+exactly when more reasoning pays. Sol gets `CODEX_CRITIC_EFFORT=high`; Fable is
+dispatched as `foureyes-investigator-deep` (the same instructions, effort `high`
+pinned in its file), `model: fable`.
 
 ```bash
 printf '%s\n' "PROPOSE" "SYMPTOM: <one line>" "REPRO: <command or 'none'>" \
-  "STARTED: <when, or 'unknown'>" "" "RULED OUT:" "<each killed hypothesis and the observation that killed it>" \
+  "STARTED: <when, or 'unknown'>" "" "DETAILS:" "<the arguments, verbatim>" \
+  "" "RULED OUT:" "<the caller's list, plus each killed hypothesis and the observation that killed it>" \
   "" "SCOUT FINDINGS:" "<all scout reports, findings numbered>" \
-  | CODEX_CRITIC_MODEL=gpt-6.2-astra CODEX_CRITIC_EFFORT=medium "$WRAP" investigate
+  | CODEX_CRITIC_MODEL=gpt-6.2-astra CODEX_CRITIC_EFFORT=high "$WRAP" investigate
 ```
-The proposers cite those ids under `BASED ON`, and Step 6 records them, which is
+The proposers cite those ids under `BASED ON`, and Step 7 records them, which is
 how `foureyes-ledger` later tells whether the scouts ever turn a miss into a
 cause. Pool and test the new hypotheses exactly as in Step 3, appeals included;
-whatever survives goes to Step 5, and if nothing does, go to Step 6.
+whatever survives goes through Steps 5 and 6, and if nothing does, go to Step 7.
 
 ## Step 5 — The other model attacks the survivors
 
@@ -253,13 +266,36 @@ hypothesis already passed — the check decides:
 A `REFUTED: yes` with no `FACT` counts as `no`: there is nothing to check.
 
 If this kills every survivor and this was round one, go to Step 4. In round two,
-go to Step 6.
+go to Step 7. Whatever still stands goes to Step 6.
 
 A refuter that errors or is unparseable counts as **not refuted** — conservative
 on infrastructure failure, because a flaky call must never silently delete a real
 finding. Say that it failed rather than hiding it in a verdict.
 
-## Step 6 — Conclude, or say you could not
+## Step 6 — Confirm: a prediction must come true
+
+Surviving every test and attack is not proof: each test was a disproof its
+author chose, and the attack only failed to find a contradiction. A cause is
+established when something it predicts turns out to be there.
+
+For each hypothesis still standing, dispatch `foureyes-scout` with
+**Assignment P**, `model: sonnet`, giving the hypothesis and its `PREDICTION`;
+all in ONE message. A hypothesis both proposed carries two predictions: check
+both, and it is confirmed when either is seen.
+- `SEEN` → confirmed. It can be ESTABLISHED.
+- `NOT SEEN` → killed: the mechanism implies something that is not there.
+  Record it under ruled-out with the observation.
+- `INCONCLUSIVE` → it stands, at most LIKELY. Say what would make the
+  observation.
+
+A hypothesis with no usable `PREDICTION` stands at most LIKELY. When more than
+one is confirmed, the report names each: their predictions were specific to
+each mechanism, so both are really there and may contribute together.
+
+If this kills every survivor and this was round one, go to Step 4. Otherwise go
+to Step 7.
+
+## Step 7 — Conclude, or say you could not
 
 Write `docs/foureyes/investigations/YYYY-MM-DD-<topic>.md`:
 
@@ -269,6 +305,7 @@ STATUS: ESTABLISHED | LIKELY | NOT ESTABLISHED
 CAUSE: <the mechanism, concretely — or "not established">
 EVIDENCE: <the observation that proves it, with its real output>
 PROPOSED BY: <fable | sol | both>   REFUTED BY: <none | who tried and failed>
+OUTCOME: pending
 RULED OUT:
 - <hypothesis> — killed by <observation>
 - <angle> — swept, nothing found
@@ -277,8 +314,9 @@ STILL UNKNOWN:
 ```
 
 The three statuses are not interchangeable:
-- **ESTABLISHED** — an observation proved the mechanism. Say which one.
-- **LIKELY** — it survived refutation but nothing proved it. Say what would.
+- **ESTABLISHED** — its prediction was seen in Step 6. Say which observation.
+- **LIKELY** — it survived every test and attack, but its prediction could not
+  be checked. Say what would check it.
 - **NOT ESTABLISHED** — nothing survived, or nothing was testable. **This is a
   successful run**, not a failed one: the ruled-out list is the deliverable, and
   the next investigation starts where this one stopped instead of from zero.
@@ -286,6 +324,12 @@ The three statuses are not interchangeable:
 Never dress LIKELY up as ESTABLISHED. A confident wrong diagnosis is the most
 expensive thing this command can produce — it sends someone to fix code that
 works, and they trust it because two models and a test run stand behind it.
+
+`OUTCOME` is the only line that says whether the diagnosis was right, so it
+outlives this run: `pending` until a fix lands; `foureyes-build` sets
+`fixed by <commit>` when it builds from this report; and when the symptom
+outlives that fix, whoever finds out changes it to `wrong — <one line>`.
+`foureyes-ledger` counts these per status.
 
 **Log Sol's rounds** to `docs/foureyes/investigations/YYYY-MM-DD-<topic>-critique.md`
 in the standard grammar, so the ledger prices this seam like every other one:
@@ -301,11 +345,11 @@ from the wrapper's own stderr line; never measure by hand.
 next to the report. Copy, never judge: every value comes from a scout report, a
 proposer's block, a test verdict or a refuter's answer. One object:
 ```json
-{"v": 2, "date": "YYYY-MM-DD", "status": "ESTABLISHED|LIKELY|NOT ESTABLISHED", "rounds": 2,
+{"v": 3, "date": "YYYY-MM-DD", "status": "ESTABLISHED|LIKELY|NOT ESTABLISHED", "rounds": 2,
  "angles": {"recent": 2, "errors": 0, "surface": 3, "dataflow": 1, "config": 0, "deps": 1},
  "hypotheses": [{"claim": "<one line>", "by": "fable|sol|both", "round": 2, "basedOn": ["recent-2"],
    "test": "KILLED|SURVIVES|INCONCLUSIVE|UNTESTED", "appeal": "accepted",
-   "refute": null, "cause": false}]}
+   "refute": null, "prediction": null, "cause": false}]}
 ```
 `angles` is `{}` unless Step 4 ran; then it holds the number of findings each
 scout returned, `0` for nothing found, and only the angles that ran. `round` is
@@ -318,8 +362,10 @@ kill it).
 `refute` is `null` when the hypothesis never reached Step 5; otherwise `none`
 (no disproof claimed, no `FACT`, or the call failed), `held` (the check killed
 it) or `failed` (the check did not). `cause` is `true`
-for the one hypothesis the report names as CAUSE, and only when STATUS is
+for each hypothesis the report names as CAUSE, and only when STATUS is
 ESTABLISHED or LIKELY.
+`prediction` is `null` when the hypothesis never reached Step 6; otherwise
+`seen`, `not seen`, `inconclusive`, or `none` when it had no usable prediction.
 
 Then STOP. Your final message is the report path and the status in one line. **Do not fix
 anything, do not offer to** — if the user wants the fix, the conclusion is the

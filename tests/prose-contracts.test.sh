@@ -417,11 +417,22 @@ check "31e round one proposes blind, scouts wait for a round with no survivor" \
 # An argument against a hypothesis that passed a test is weighed by nobody: it is checked.
 check "31g a refutation is checked, never taken on argument" \
   'has "$IV" "A refutation is checked, never taken on argument" && grep -q "FACT:" "$AG/foureyes-investigator.md" && grep -q "FACT:" "$AG/foureyes-investigate-critic.md"'
+# Surviving disproofs the author chose is not proof; ESTABLISHED needs a prediction seen.
+check "31h a cause is established only by a prediction seen" \
+  'has "$IV" "a prediction must come true" && grep -q "^PREDICTION:" "$AG/foureyes-investigator.md" && grep -q "Assignment P" "$AG/foureyes-scout.md"'
+# Without the outcome the ledger counts activity, never whether a diagnosis was right.
+check "31i the report carries an outcome that build fills in" \
+  'grep -q "^OUTCOME: pending" "$IV" && grep -q "OUTCOME: fixed by" "$BD"'
+check "31j round two runs the deep investigator, byte-identical but high" \
+  'grep -q "foureyes-investigator-deep" "$IV" && grep -q "CODEX_CRITIC_EFFORT=high" "$IV" && [ "$(bodyof "$AG/foureyes-investigator.md")" = "$(bodyof "$AG/foureyes-investigator-deep.md")" ] && awk "/^---/{n++} n==1 && /^effort:/{print \$2}" "$AG/foureyes-investigator-deep.md" | grep -qx high'
+# The forked skill sees only its arguments; a one-line symptom throws the error text away.
+check "31k proposers get the arguments verbatim" \
+  'sed -n "/^## Step 2/,/^## Step 3/p" "$IV" | grep -q "DETAILS:"'
 check "31f the author may dispute a kill, once" \
   'has "$IV" "dispute a kill, once" && grep -q "APPEAL" "$AG/foureyes-investigator.md" && grep -q "APPEAL" "$AG/foureyes-investigate-critic.md"'
 
 echo "--- read-only agents stay read-only ---"
-for a in approach-critic investigate-critic spec-critic code-critic task-reviewer review-critic refute-critic dedupe-critic scout investigator; do
+for a in approach-critic investigate-critic spec-critic code-critic task-reviewer review-critic refute-critic dedupe-critic scout investigator investigator-deep; do
   check "9 $a has no Write/Edit tool" \
     '! grep "^tools:" "$AG/foureyes-'"$a"'.md" | grep -qE "\bWrite\b|\bEdit\b"'
 done

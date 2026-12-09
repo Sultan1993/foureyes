@@ -102,6 +102,10 @@ BASED ON: <the scout finding ids this rests on, e.g. `recent-2, deps-1`, or
 `own reading` when no scout finding led you here>
 DISPROOF: <the single cheapest observation that would KILL this hypothesis>
 COST: <how long that observation takes — seconds, minutes, or "needs a repro">
+PREDICTION: <one observation that MUST be true if this mechanism is real, other
+than the symptom itself — a different fact it implies, e.g. "every affected row
+was written after commit a1b2c3d". Someone will look; if it is not there, the
+hypothesis dies>
 RULED OUT:
 - <what you checked and eliminated — and what you checked to eliminate it>
 <!-- SHARED-TEMPLATE-END -->

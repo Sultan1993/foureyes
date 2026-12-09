@@ -144,7 +144,10 @@ those observations are actually run; an author who thinks the test looked in the
 wrong place may dispute the kill once. Only when a round kills everything do six
 scouts sweep the codebase from different angles (what changed recently, where
 errors get swallowed, the area you named, what touches the same data, config,
-dependencies) before both models try again.
+dependencies) before both models try again, thinking harder. A surviving cause
+is only called established when something it predicts is actually found, and the
+report keeps an outcome line, filled in when the fix lands, so you can see how
+often a diagnosis was right.
 
 You get a cause with the evidence that proves it, or an honest `NOT ESTABLISHED`
 plus everything now ruled out. It diagnoses only: it changes no code.
