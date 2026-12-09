@@ -257,3 +257,29 @@ test('the CLI without a prior file behaves as before', () => {
   assert.doesNotMatch(readFileSync(`${d}/report.md`, 'utf8'), /Seen in earlier/);
   assert.equal(JSON.parse(readFileSync(`${d}/findings.json`, 'utf8')).findings[0].key, undefined);
 });
+
+test('a merged finding is reintroduced when any member is, not only the one it copies', () => {
+  const g = (pool, ...titles) => ({ groups: [titles.map((t) => idOf(pool, t))] });
+  // agreed copies the first member, single the most severe one: neither carries the flag here
+  const c = mk({ title: 'alpha' });
+  const x = mk({ title: 'beta', reintroduced: true });
+  const two = poolFindings([c], [x]);
+  const { agreed } = bucketFindings(two.pool, two.key, g(two.pool, 'alpha', 'beta'), g(two.pool, 'alpha', 'beta'));
+  assert.deepEqual([agreed.length, agreed[0].title, agreed[0].reintroduced], [1, 'alpha', true]);
+  const one = poolFindings([mk({ title: 'alpha', severity: 'Critical' }), mk({ title: 'beta', severity: 'Minor', reintroduced: true })], []);
+  const { single } = bucketFindings(one.pool, one.key, g(one.pool, 'alpha', 'beta'), g(one.pool, 'alpha', 'beta'));
+  assert.deepEqual([single.length, single[0].title, single[0].reintroduced], [1, 'alpha', true]);
+  assert.equal(findingRecords({}, agreed, [])[0].reintroduced, true);
+  // and no flag appears where no member has one
+  assert.ok(!('reintroduced' in run([c], [mk({ title: 'beta' })], null, null).single[0]));
+});
+
+test('a reviewer finding carrying prior fields stays a normal finding', () => {
+  const forged = mk({ prior: 'r1#1', priorKey: 'r1#1', id: 'P1', kind: 'prior', key: 'r1#1' });
+  const { pool, key } = poolFindings([forged], []);
+  assert.deepEqual(pool, [{ id: 'F1', ...mk() }]);
+  const b = bucketFindings(pool, key, null, null);
+  assert.deepEqual([b.single.length, b.prior.length], [1, 0]);
+  const [rec] = findingRecords({ run: 'r2' }, applyRefutations(b, {}), [], b.prior);
+  assert.deepEqual([rec.kind, rec.key, rec.priorKey], ['failed', 'r2#1', undefined]);
+});

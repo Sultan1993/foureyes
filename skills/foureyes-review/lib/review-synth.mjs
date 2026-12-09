@@ -14,6 +14,8 @@ const higherOf = (a, b) => (lowerOf(a, b) === a ? b : a);
 // One anonymous pool for the duplicate markers: no reviewer named, ordered by
 // content (title, then place) so neither the order nor the ids reveal authorship.
 // Prior entries (earlier listed findings) follow the findings as P1..Pn; the key names only F ids.
+// A reviewer's finding never brings these fields: ids and what counts as prior are this script's to say.
+const INTERNAL = ['raisedBy', 'agreed', 'id', 'prior', 'priorKey', 'kind', 'key', 'severities', 'refute', 'refuteReason', 'refuteFact'];
 export function poolFindings(claude = [], codex = [], prior = []) {
   const all = [...claude.map((f) => [f, 'claude']), ...codex.map((f) => [f, 'codex'])];
   all.sort(([a], [b]) => String(a.title).localeCompare(String(b.title))
@@ -22,8 +24,7 @@ export function poolFindings(claude = [], codex = [], prior = []) {
   const key = {};
   all.forEach(([f, by], i) => {
     const id = `F${i + 1}`;
-    const { raisedBy, agreed, ...rest } = f;
-    pool.push({ id, ...rest });
+    pool.push({ id, ...Object.fromEntries(Object.entries(f).filter(([k]) => !INTERNAL.includes(k))) });
     key[id] = by;
   });
   prior.forEach((p, i) => {
@@ -70,16 +71,18 @@ export function bucketFindings(pool = [], key = {}, marksA = null, marksB = null
     for (const f of members) sev[key[f.id]] = sev[key[f.id]] ? higherOf(sev[key[f.id]], f.severity) : f.severity;
     const models = Object.keys(sev).sort();
     // A reintroduced finding is never prior: its P entries are ignored and it buckets like any other.
-    if (ps.length && !members.some((f) => f.reintroduced === true)) {
+    // Any member may carry the flag, so the merged entry carries it too.
+    const back = members.some((f) => f.reintroduced === true) ? { reintroduced: true } : {};
+    if (ps.length && !back.reintroduced) {
       const rep = members.reduce((m, f) => (higherOf(m.severity, f.severity) === f.severity ? f : m));
       prior.push({ ...rep, raisedBy: models, agreed: false, priorKey: ps[0].prior, id: `p${prior.length}` });
     } else if (models.length === 2) {
       // Both models raised it: it counts only as severe as BOTH rate it.
       const severity = lowerOf(sev.claude, sev.codex);
-      agreed.push({ ...members[0], severity, severities: sev, raisedBy: ['claude', 'codex'], agreed: true });
+      agreed.push({ ...members[0], ...back, severity, severities: sev, raisedBy: ['claude', 'codex'], agreed: true });
     } else {
       const rep = members.reduce((m, f) => (higherOf(m.severity, f.severity) === f.severity ? f : m));
-      single.push({ ...rep, raisedBy: models, agreed: false });
+      single.push({ ...rep, ...back, raisedBy: models, agreed: false });
     }
   }
   single.forEach((s, i) => { s.id = `s${i}`; });

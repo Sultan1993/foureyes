@@ -94,7 +94,10 @@ exact format specified above — no preamble, no text after it."
 # (no project .codex config, hooks or rules) and never ask for approval.
 args=(exec -s read-only -c model_reasoning_effort="$EFFORT")
 [ -n "$MODEL" ] && args+=(-m "$MODEL")
-[ -z "$seam" ] && args+=(-c "projects={\"$(pwd)\"={trust_level=\"untrusted\"}}" -c approval_policy="never")
+case "$critic" in review|refute|dedupe)
+  wd="$(pwd)"; wd=${wd//\\/\\\\}; wd=${wd//\"/\\\"}   # the path is a TOML basic-string key: escape \ and "
+  args+=(-c "projects={\"$wd\"={trust_level=\"untrusted\"}}" -c approval_policy="never") ;;
+esac
 args+=(-)
 #
 # review/refute/dedupe: BYTE-PERFECT pass-through via exec — no capture, no GATE

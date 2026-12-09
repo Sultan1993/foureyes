@@ -122,6 +122,7 @@ test('agreed findings skip refute', async () => {
   assert.deepEqual(s.read('findings.json').findings.map((f) => [f.key, f.kind]), [['run#1', 'agreed']]);
   assert.match(r.digest, /^foureyes-review: 0 Critical, 1 Important, 0 Minor\n/);
   assert.ok(s.has('report.md'));
+  assert.equal(s.text('run.log'), ''); // there from the start, empty when no try failed
   // the markers get the pool inline
   assert.equal(s.calls('claude', 'dedupe')[0].stdin, `${WHERE}POOL:\n${s.text('pool.json')}`);
   assert.deepEqual(s.read('pool-key.json'), { F1: 'claude', F2: 'codex' });
@@ -475,6 +476,16 @@ test('a child that ignores SIGTERM cannot hold a call open', async () => {
   assert.ok(ms >= KILL_GRACE_MS && ms < 200 + KILL_GRACE_MS + 2000, `resolved after ${ms} ms`);
 });
 
+test('a descendant that ignores SIGTERM dies with the call when its parent exits on it', async () => {
+  // the shell dies of SIGTERM and closes its pipes; its background job has its own streams and ignores the signal
+  const t0 = Date.now();
+  const r = await call('sh', ['-c', '(trap "" TERM; exec sleep 30) >/dev/null 2>&1 & echo $!; wait'], '', { timeoutMs: 500 });
+  assert.deepEqual([r.timedOut, r.signal], [true, 'SIGTERM']);
+  assert.ok(Date.now() - t0 < 500 + KILL_GRACE_MS, 'the call waited for the grace period');
+  await sleep(200);
+  assert.throws(() => process.kill(Number(r.out), 0), { code: 'ESRCH' });
+});
+
 test('the run deadline turns unfinished calls into gaps', async () => {
   const hang = { sleepMs: 60000 };
   const s = scenario({ 'claude.review': found('alpha leak'), 'codex.review': found('beta race'), 'claude.refute': hang, 'codex.refute': hang });
@@ -495,6 +506,47 @@ test('firstJson takes the first complete object', () => {
   assert.deepEqual(firstJson('Here it is:\n```json\n{"a":{"b":[1,2]},"c":"}"}\n```\n{"a":2}\ntokens used: 5'), { a: { b: [1, 2] }, c: '}' });
   assert.deepEqual(firstJson('{"findings":[]}{"findings":[{"x":1}]}'), { findings: [] });
   for (const none of ['', 'VERDICT: NEEDS-HUMAN', '{"a":', undefined]) assert.equal(firstJson(none), null);
+  // a brace in the prose before the answer, closed or not, does not hide it
+  assert.deepEqual(firstJson('The set {a, b} is fine.\n{"findings":[]}\ntokens used: 5'), { findings: [] });
+  assert.deepEqual(firstJson('see the config { for details\n{"a":{"b":1}}'), { a: { b: 1 } });
+});
+
+test('a flag without its value and a malformed prior entry end the run before any model call', async () => {
+  const refused = async (s, extra, message) => {
+    const r = await cli('run', ...s.flags, ...extra);
+    assert.deepEqual([r.code, r.out], [2, ''], extra.join(' '));
+    assert.match(r.err, message);
+    assert.equal(s.calls().length, 0);
+  };
+  // a value flag never takes the next flag as its value
+  const flags = scenario({ 'claude.review': found('alpha leak') });
+  await refused(flags, ['--target', '--serial'], /^review-run: unknown flag or missing value: --target\n$/);
+  assert.ok(!existsSync(flags.runDir));
+  await refused(scenario(), ['--target'], /missing value: --target/);
+  const good = { key: 'local-old#1', file: 'a.js', line: 10, severity: 'Important', title: 'old bug', head: BASE };
+  for (const wrong of [{ file: 7 }, { line: '10' }, { severity: 'Huge' }, { head: 7 }, { title: '' }, { key: undefined }]) {
+    const s = scenario({ 'claude.review': found('alpha leak') });
+    writeFileSync(join(s.dir, 'prior-in.json'), JSON.stringify([{ ...good, ...wrong }]));
+    await refused(s, ['--prior', join(s.dir, 'prior-in.json')], /^review-run: --prior .*prior-in\.json: want a JSON array/);
+  }
+  // the optional fields may be absent or null
+  const ok = scenario({ 'claude.review': found('alpha leak') });
+  writeFileSync(join(ok.dir, 'prior-in.json'), JSON.stringify([{ key: 'k#1', title: 'old bug', line: null }]));
+  assert.equal((await cli('run', ...ok.flags, '--prior', join(ok.dir, 'prior-in.json'))).code, EXIT.complete);
+  // and `prior` never prints an entry `run` would refuse: an old record with such a field is left out
+  const runs = join(TMP, 'runs-odd');
+  record(runs, 'local-old', { branch: 'feat', head: 'h' }, [rec('agreed', 'odd line', { line: '10-12' }), rec('agreed', 'kept')]);
+  assert.deepEqual(priorFromRuns(runs, 'branch:feat'), [entry('local-old#2', 'kept', 'h')]);
+});
+
+test('a token in a model answer reaches no run file and no output', async () => {
+  const s = scenario({ 'claude.review': found({ title: 'logs sk-ant-abc123-XYZ', why: 'the key sk-ant-abc123-XYZ is printed' }) });
+  const r = await cli('run', ...s.flags);
+  assert.equal(r.code, EXIT.complete);
+  assert.match(r.out, /\[Important\] logs \[token\] /);
+  assert.equal(s.read('claude.json').findings[0].why, 'the key [token] is printed');
+  assert.doesNotMatch(r.out + r.err + Object.values(snapshot(s.runDir)).join(''), /sk-ant-/);
+  assert.doesNotMatch(s.calls('codex', 'refute')[0].stdin, /sk-ant-/); // the refuter is not handed it either
 });
 
 test('a run dir that was already started is refused and left untouched', async () => {

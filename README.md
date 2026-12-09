@@ -135,8 +135,8 @@ what the change is meant to do as text, and the reviewers check it against that
 goal too. A script, `review-run.mjs`, runs the reviews, the duplicate
 marking, the refutation and the report; the same script is available for a PR
 bot to adopt. Findings that match an earlier review of the same branch are
-listed under "Seen in earlier reviews". Advisory throughout: it never merges, never edits, and never
-posts a comment without confirming.
+listed under "Seen in earlier reviews". Advisory throughout: it never merges, never edits, and posts
+pull request comments only when you pass `--post`, and only after a complete review (exit 0).
 
 ### /foureyes-investigate
 

@@ -169,17 +169,28 @@ V "${CLEAN[@]}"
 BIG="$WS/big.txt"; { echo BIGSTART; seq -f 'line %g padding padding padding' 1 60000; echo BIGEND; } > "$BIG"
 rm -f "$WS/stdin.txt"
 CODEX_STUB_STDIN="$WS/stdin.txt" CODEX_STUB_ARGS="$WS/args.txt" bash "$SCRIPT" review < "$BIG" >/dev/null 2>&1
-check "13a 2 MB prompt reaches codex stdin intact" '[ "$(wc -c < big.txt)" -ge 2000000 ] && sed -n "/^BIGSTART\$/,/^BIGEND\$/p" stdin.txt | cmp -s - big.txt && [ "$(wc -c < args.txt)" -lt 2000 ]'
+check "a prompt larger than ARG_MAX reaches codex intact over stdin" '[ "$(wc -c < big.txt)" -ge 2000000 ] && sed -n "/^BIGSTART\$/,/^BIGEND\$/p" stdin.txt | cmp -s - big.txt && [ "$(wc -c < args.txt)" -lt 2000 ]'
 for m in spec review refute dedupe approach; do
   run "$m"
   check "13b $m argv ends with - and has no prompt" '[ "$(tail -n1 args.txt)" = "-" ] && ! grep -q "assignment" args.txt'
 done
+# Isolation is for review, refute and dedupe only: the seams, and the non-seam approach and investigate, run without it.
+wrong=""
 for m in review refute dedupe; do
   run "$m"
-  check "13c $m isolates the worktree" 'grep -qxF "projects={\"$WS\"={trust_level=\"untrusted\"}}" args.txt && grep -qxF "approval_policy=never" args.txt'
+  { grep -qxF "projects={\"$WS\"={trust_level=\"untrusted\"}}" args.txt && grep -qxF "approval_policy=never" args.txt; } || wrong="$wrong $m"
 done
-run spec
-check "13d seam mode carries no isolation"    '! grep -q "trust_level" args.txt && ! grep -q "approval_policy" args.txt'
+for m in spec code approach investigate; do
+  run "$m"
+  { [ -f args.txt ] && ! grep -q "trust_level" args.txt && ! grep -q "approval_policy" args.txt; } || wrong="$wrong $m"
+done
+check "review modes carry the isolation arguments, seam modes do not" '[ -z "$wrong" ]'
+[ -z "$wrong" ] || echo "        wrong in:$wrong"
+ODD="$WS/q\"uo\\te"; mkdir "$ODD"; cd "$ODD"   # a directory named q"uo\te
+run review
+cd "$WS"
+WANT='projects={"'"$WS"'/q\"uo\\te"={trust_level="untrusted"}}'
+check "13c a quote or backslash in the path is escaped in the TOML key" 'grep -qxF -- "$WANT" args.txt'
 
 echo
 echo "codex-critic.test.sh: $PASS passed, $FAIL failed"

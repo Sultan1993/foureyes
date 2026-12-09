@@ -445,31 +445,39 @@ check "32c review takes the change's intent, never the newest spec" \
 # The record the ledger and a learning agent read: every finding and what became of it.
 check "32d every review leaves findings.json" \
   'grep -q "findings.json" "$SK/foureyes-review/lib/review-synth.mjs" && grep -q "reviewRecords" "$ROOT/scripts/pipeline-stats.mjs"'
-check "32f a review knows its round and scope and passes both to the runner" \
+check "32f a review knows its round and scope from the runner" \
   'grep -q "\"\$RUNNER\" round" "$RV" && grep -q -- "--scope" "$RV" && grep -q -- "--round \"\$ROUND\"" "$RV"'
 # Field-tested on the M2 PR bot: Important means a real caller can hit it, on its own.
 check "32e reviewer and refuter rate against the same materiality bar" \
   'has "$ROOT/agents/foureyes-review-critic.md" "materiality bar: (a)" && has "$ROOT/agents/foureyes-refute-critic.md" "materiality bar: (a)" && has "$ROOT/agents/foureyes-refute-critic.md" "is not a finding at any severity" && has "$ROOT/agents/foureyes-review-critic.md" "never report it as Minor"'
 
 echo "--- review: steps 3-6 are one runner call ---"
-check "33a Step 0 resolves RUNNER and stops when it is missing" \
-  'grep -q "^RUNNER=\"\$ROOT/skills/foureyes-review/lib/review-run.mjs\"" "$RV" && has "$RV" "RUNNER. that does not exist"'
-check "33b the skill dispatches no review agent and calls no wrapper or synth" \
-  '! grep -q "subagent_type: foureyes-" "$RV" && ! grep -q "\"\$WRAP\"\|\"\$SYNTH\"" "$RV"'
-check "33c the run starts in the background with the scope and the prior file" \
-  'grep -q "run_in_background: true" "$RV" && grep -q "node \"\$RUNNER\" run " "$RV" && grep -q -- "--prior \"\$RUN/prior.json\"" "$RV" && grep -q "prior \"\$RUNS\" \"\$SCOPE\"" "$RV"'
-check "33d wait loops with timeout 600000 until the status is not 75" \
-  'grep -q "\"\$RUNNER\" wait \"\$RUN\"" "$RV" && has "$RV" "timeout: 600000" && has "$RV" "exit status is 75"'
-check "33e exit 3, 4, 2 and 75 are explained and 3 and 4 are never a full review" \
+check "33a review runs the runner, not its own steps" \
+  'grep -q "^RUNNER=\"\$ROOT/skills/foureyes-review/lib/review-run.mjs\"" "$RV" && has "$RV" "RUNNER. that does not exist" && grep -q "node \"\$RUNNER\" run " "$RV"'
+# The line is the spec's, byte for byte: a suite missing from the list is a suite nobody runs.
+check "33b the runner is on the deterministic suite list" \
+  'grep -qxF "run_suite \"review-run.test.mjs\"     node --test \"\$HERE/../skills/foureyes-review/lib/review-run.test.mjs\"" "$HERE/run.sh"'
+check "33c the skill names the runner's exit statuses" \
   'has "$RV" "- 3 — single-model" && has "$RV" "- 4 — partial" && has "$RV" "- 2 — failed" && has "$RV" "- 75 — not a result" && has "$RV" "Exit 3 and 4 are never presented as a full cross-model review"'
-check "33f the runs dir is created before mktemp -d" \
+check "33d the runner reads this checkout's agents, never the plugin cache" \
+  '! grep -q "plugins/cache" "$SK/foureyes-review/lib/review-run.mjs" && grep -q "^const ROOT = fileURLToPath(new URL(.\.\./\.\./\.\.., import\.meta\.url));" "$SK/foureyes-review/lib/review-run.mjs" && grep -q "join(ROOT, .agents.," "$SK/foureyes-review/lib/review-run.mjs"'
+check "33e reviewers and markers are told the earlier findings" \
+  'grep -q "prior \"\$RUNS\" \"\$SCOPE\"" "$RV" && grep -q -- "--prior \"\$RUN/prior.json\"" "$RV" && grep -q "^- PRIOR" "$AG/foureyes-review-critic.md" && grep -q "^- POOL " "$AG/foureyes-dedupe-critic.md" && ! grep -q "POOL_FILE" "$AG/foureyes-dedupe-critic.md"'
+check "33f the run dir is allocated exclusively under an existing parent" \
   'grep -q "mkdir -p \"\$RUNS\"" "$RV" && grep -q "mktemp -d" "$RV" && [ "$(grep -n "mkdir -p \"\$RUNS\"" "$RV" | head -1 | cut -d: -f1)" -lt "$(grep -n "mktemp -d" "$RV" | head -1 | cut -d: -f1)" ]'
-check "33g PR metadata lives in the run dir, not /tmp" \
-  'grep -q "\$RUN/pr.json" "$RV" && ! grep -q "/tmp/slr-pr.json" "$RV"'
-check "33h Step 7 posts only after exit 0 and skips refuted and prior findings" \
+# The command that fetches the metadata writes it there; a mention of the path elsewhere proves nothing.
+check "33g PR metadata lives in the run dir, not a shared temp file" \
+  'grep -q "^gh pr view .* > \"\$RUN/pr.json\"\$" "$RV" && ! grep -q "/tmp/slr-pr.json" "$RV"'
+check "33h posting needs exit 0" \
   'has "$RV" "post only after exit 0" && has "$RV" "neither refuted nor Seen in earlier reviews"'
 check "33i a --base ref is resolved with git rev-parse --verify" \
   'grep -q "git rev-parse --verify \"<ref>^{commit}\"" "$RV"'
+check "33j the skill dispatches no review agent and calls no wrapper or synth" \
+  '! grep -q "subagent_type: foureyes-" "$RV" && ! grep -q "\"\$WRAP\"\|\"\$SYNTH\"" "$RV"'
+check "33k the run starts in the background with the scope and the prior file" \
+  'grep -q "run_in_background: true" "$RV" && grep -q "node \"\$RUNNER\" run " "$RV" && grep -q -- "--prior \"\$RUN/prior.json\"" "$RV" && grep -q "prior \"\$RUNS\" \"\$SCOPE\"" "$RV"'
+check "33l wait loops with timeout 600000 until the status is not 75" \
+  'grep -q "\"\$RUNNER\" wait \"\$RUN\"" "$RV" && has "$RV" "timeout: 600000" && has "$RV" "exit status is 75"'
 
 echo "--- read-only agents stay read-only ---"
 for a in approach-critic investigate-critic spec-critic code-critic task-reviewer review-critic refute-critic dedupe-critic scout investigator investigator-deep; do

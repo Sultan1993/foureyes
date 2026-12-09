@@ -56,6 +56,7 @@ export function call(cmd, args, input, opts = {}) {
     const finish = (code, signal) => {
       clearTimeout(soft);
       clearTimeout(hard);
+      if (timedOut) killGroup(p, 'SIGKILL'); // a descendant that ignored SIGTERM must not outlive the call
       live.delete(p);
       done({ out, err, code, signal, timedOut });
     };
@@ -86,12 +87,14 @@ export function call(cmd, args, input, opts = {}) {
 }
 
 // The first complete JSON object in the output (Codex prints its answer twice, plus a token count).
-// shortcut: starts at the first brace and tries every closing brace, O(n²); fine for model-sized output, upgrade if answers reach megabytes.
+// It may start at any brace: prose before the answer can hold a stray one.
+// shortcut: tries every opening brace against every closing brace after it, O(n³) when nothing parses; fine for model-sized output, upgrade to a real scanner if answers reach megabytes.
 export function firstJson(text) {
   const o = String(text ?? '');
-  const s = o.indexOf('{');
-  for (let e = o.indexOf('}', s); s >= 0 && e >= 0; e = o.indexOf('}', e + 1)) {
-    try { return JSON.parse(o.slice(s, e + 1)); } catch { /* not complete yet */ }
+  for (let s = o.indexOf('{'); s >= 0; s = o.indexOf('{', s + 1)) {
+    for (let e = o.indexOf('}', s); e >= 0; e = o.indexOf('}', e + 1)) {
+      try { return JSON.parse(o.slice(s, e + 1)); } catch { /* not complete yet */ }
+    }
   }
   return null;
 }
@@ -118,12 +121,13 @@ export function okRefute(v) {
 }
 
 // Up to ATTEMPTS tries. An answer counts only from a process that exited 0 on its own and whose first
-// JSON object passes usable(). fn resolving to null means no call may start any more: nothing to retry.
+// JSON object passes usable(). The output is redacted before it is parsed, so no token reaches a run file or
+// the report. fn resolving to null means no call may start any more: nothing to retry.
 export async function attempt(label, fn, usable, log) {
   for (let i = 1; i <= ATTEMPTS; i += 1) {
     const r = await fn();
     if (!r) return null;
-    const v = r.code === 0 && !r.signal && !r.timedOut ? firstJson(r.out) : null;
+    const v = r.code === 0 && !r.signal && !r.timedOut ? firstJson(redact(r.out)) : null;
     if (v && usable(v)) return v;
     const how = r.timedOut ? 'timeout' : r.signal ?? `exit ${r.code}`;
     log(`${label}: try ${i} of ${ATTEMPTS} failed (${how}; ${redact((r.out || r.err).trim().split('\n')[0]).slice(0, 200)})`);
@@ -186,10 +190,14 @@ function scopedRuns(runsDir, scope) {
 }
 
 const PRIOR_KINDS = ['agreed', 'confirmed', 'unsure', 'failed'];
+// A prior entry: key and title are required; file, line, severity and head are checked when given.
+const okPrior = (p) => !!p && str(p.key) && str(p.title) && (p.file == null || typeof p.file === 'string')
+  && (p.line == null || typeof p.line === 'number') && (p.severity == null || sev(p.severity))
+  && (p.head == null || typeof p.head === 'string');
 export function priorFromRuns(runsDir, scope) {
   return scopedRuns(runsDir, scope).flatMap(({ name, meta, findings }) => findings
     .map((f, i) => ({ kind: f.kind, key: f.key || `${name}#${i + 1}`, file: f.file, line: f.line, severity: f.severity, title: f.title, head: meta.head }))
-    .filter((f) => PRIOR_KINDS.includes(f.kind) && str(f.title))
+    .filter((f) => PRIOR_KINDS.includes(f.kind) && okPrior(f)) // what readPrior would refuse is left out
     .map(({ kind, ...entry }) => entry));
 }
 
@@ -202,8 +210,8 @@ function readPrior(file) {
   let prior;
   try { prior = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { throw new Error(`--prior ${file}: ${e.message}`); }
   const keys = new Set();
-  if (!Array.isArray(prior) || !prior.every((p) => p && str(p.key) && str(p.title) && !keys.has(p.key) && !!keys.add(p.key))) {
-    throw new Error(`--prior ${file}: want a JSON array of entries with a non-empty key and title, keys unique`);
+  if (!Array.isArray(prior) || !prior.every((p) => okPrior(p) && !keys.has(p.key) && !!keys.add(p.key))) {
+    throw new Error(`--prior ${file}: want a JSON array of entries with a non-empty key and title (unique keys), and when given a string file and head, a number line and a severity of ${Object.keys(SEVERITY_RANK).join(', ')}`);
   }
   return prior;
 }
@@ -239,6 +247,7 @@ export async function runReview(opts) {
     if (!opts.runDir) throw new Error('--run-dir is required');
     mkdirSync(runDir, { recursive: true });
     writeFileSync(runFile, JSON.stringify(state), { flag: 'wx' });
+    appendFileSync(join(runDir, 'run.log'), ''); // the log exists from the claim on, empty until a try fails
   } catch (e) {
     return failed(e.code === 'EEXIST' ? `run dir already started: ${runDir}` : e.message);
   }
@@ -365,7 +374,7 @@ function parseFlags(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const name = argv[i].slice(2);
     if (argv[i] === '--serial') opts.serial = true;
-    else if (argv[i].startsWith('--') && VALUE_FLAGS.includes(name) && i + 1 < argv.length) {
+    else if (argv[i].startsWith('--') && VALUE_FLAGS.includes(name) && i + 1 < argv.length && !argv[i + 1].startsWith('--')) {
       opts[name.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = argv[i += 1];
     } else throw new Error(`unknown flag or missing value: ${argv[i]}`);
   }
