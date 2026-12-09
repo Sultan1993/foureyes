@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.4.5](https://github.com/Sultan1993/foureyes/compare/v1.4.4...v1.4.5) (2026-12-09)
+
+
+### Features
+
+* **review:** Fable + Astra at medium, both models mark duplicates, lower severity counts ([0fbd5bb](https://github.com/Sultan1993/foureyes/commit/0fbd5bba81f29ee6093b189a6e524ff3e8474f73))
+
+
+### Miscellaneous Chores
+
+* undo the 1.5.0 release, ship the review change as 1.4.5 ([b3b57a1](https://github.com/Sultan1993/foureyes/commit/b3b57a19461de90cc7367ca3aa5c83fca93502a6))
+
 ## [1.4.4](https://github.com/Sultan1993/foureyes/compare/v1.4.3...v1.4.4) (2026-11-25)
 
 
