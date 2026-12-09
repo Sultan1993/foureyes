@@ -132,7 +132,10 @@ each tries to knock down what only the other found. A finding is knocked down
 only by a fact you can check, and even then it is listed under Refuted with that
 fact rather than deleted: the model attacking it is the one that missed it. Pass
 what the change is meant to do as text, and the reviewers check it against that
-goal too. Advisory throughout: it never merges, never edits, and never
+goal too. A script, `review-run.mjs`, runs the reviews, the duplicate
+marking, the refutation and the report; the same script is available for a PR
+bot to adopt. Findings that match an earlier review of the same branch are
+listed under "Seen in earlier reviews". Advisory throughout: it never merges, never edits, and never
 posts a comment without confirming.
 
 ### /foureyes-investigate
