@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs every DETERMINISTIC suite in foureyes: two bash suites plus two
+# Runs every DETERMINISTIC suite in foureyes: two bash suites plus five
 # node --test suites. The list below is an explicit allowlist — the
 # pressure suite (tests/pressure/run.sh) is deliberately absent: it calls the
 # claude CLI and costs real money, so it must be impossible to trigger from
@@ -25,6 +25,7 @@ run_suite "plan-viz.test.mjs"       node --test "$HERE/../skills/foureyes-brains
 run_suite "review-synth.test.mjs"   node --test "$HERE/../skills/foureyes-review/lib/review-synth.test.mjs"
 run_suite "sol-ledger.test.mjs"     node --test "$HERE/../scripts/sol-ledger.test.mjs"
 run_suite "pipeline-stats.test.mjs" node --test "$HERE/../scripts/pipeline-stats.test.mjs"
+run_suite "review-run.test.mjs"     node --test "$HERE/../skills/foureyes-review/lib/review-run.test.mjs"
 
 echo "--- summary ---"
 printf '%s\n' "${RESULTS[@]}"
