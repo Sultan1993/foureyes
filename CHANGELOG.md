@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.4.6](https://github.com/Sultan1993/foureyes/compare/v1.4.5...v1.4.6) (2026-12-09)
+
+
+### Features
+
+* **investigate:** a refutation is checked against the code, never taken on argument ([9b5277e](https://github.com/Sultan1993/foureyes/commit/9b5277e3a986546379cadc58bab60b40be1fb1f7))
+* **investigate:** blind proposers first, scouts only in round 2, appealable kills ([52046ac](https://github.com/Sultan1993/foureyes/commit/52046acbc0e777cbe116954cefb5abe484db20a6))
+* **investigate:** full context in, predictions confirm causes, outcomes, harder round two ([0abc5d4](https://github.com/Sultan1993/foureyes/commit/0abc5d45e5cea34dcca1be7559ea93b4d13b1336))
+* **investigate:** Opus coordinator, Fable + Astra at medium, six scouts with telemetry ([99ca3e6](https://github.com/Sultan1993/foureyes/commit/99ca3e64f892dd705e4f120264d8366f4c679a9a))
+* **review:** materiality bar for Critical and Important ([0c1d62b](https://github.com/Sultan1993/foureyes/commit/0c1d62b279993bbf65ed13e14a2886f097cd61c3))
+* **review:** refutations need a fact, refuted findings stay visible, intent in, records for the ledger ([8ab449f](https://github.com/Sultan1993/foureyes/commit/8ab449f3aa5ac77ec03ddb6f2265a0b307d25446))
+
+
+### Bug Fixes
+
+* **skills:** use the running plugin's own files, not the newest cached copy ([43b4c72](https://github.com/Sultan1993/foureyes/commit/43b4c726decbb974c76847c4ba29942af6eec58b))
+
 ## [1.4.5](https://github.com/Sultan1993/foureyes/compare/v1.4.4...v1.4.5) (2026-12-09)
 
 
