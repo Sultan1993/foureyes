@@ -1,5 +1,42 @@
 # Changelog
 
+## [1.4.7](https://github.com/Sultan1993/foureyes/compare/v1.4.6...v1.4.7) (2026-12-09)
+
+
+### Features
+
+* **critic:** codex-critic.sh sends the prompt over stdin; review modes untrusted ([b45a865](https://github.com/Sultan1993/foureyes/commit/b45a865944ee08519902ad53f1c9b5c8b93bad31))
+* **review:** a failure nothing real can trigger is not a finding ([ea3e6fe](https://github.com/Sultan1993/foureyes/commit/ea3e6fe83be414eb77b808797d2a051e55727286))
+* **review:** agents: PRIOR, reintroduced, inline POOL ([cb6d328](https://github.com/Sultan1993/foureyes/commit/cb6d328f084c9eaefee775372959b462456a2ee7))
+* **review:** Minor findings only in a branch's first two reviews ([12a06bc](https://github.com/Sultan1993/foureyes/commit/12a06bcb2f2970179fe0833ecf06d3087ece30d6))
+* **review:** review-run.mjs runs reviews, marking, refutation and report ([f739ce2](https://github.com/Sultan1993/foureyes/commit/f739ce2749d1136d51c6858cb0d5af7d8db36075))
+* **review:** review-synth: prior kind, reintroduction, keys, renderRun ([138039f](https://github.com/Sultan1993/foureyes/commit/138039f0dda2e6dffa529dbb47327230034e7142))
+* **review:** SKILL.md steps 3-6 become one runner call ([6dc3cc6](https://github.com/Sultan1993/foureyes/commit/6dc3cc6cbd72167418c1eaa1999b6c64cc3e82ca))
+* **stats:** pipeline-stats reports kind prior ([44d6ff8](https://github.com/Sultan1993/foureyes/commit/44d6ff80d7de5cd59db6b616529329b36f28a277))
+
+
+### Bug Fixes
+
+* **review:** Sol round 1: process cleanup, input checks, parser, prior fields, labels, docs, redaction ([aefedef](https://github.com/Sultan1993/foureyes/commit/aefedefc4c9e97d07506cc2f60ab168784139569))
+* **review:** Sol round 2: physical path trust key, decoded-token redaction, prior schema, refuter git, stats row ([bbd7c0c](https://github.com/Sultan1993/foureyes/commit/bbd7c0c0d1346c0243ce0ec95701b8a739b201c7))
+
+
+### Documentation
+
+* **review:** README, docs page and acceptance notes for the runner ([a541224](https://github.com/Sultan1993/foureyes/commit/a5412249abfa94d09327c1417d83b7fdc60692b3))
+* **review:** review runner spec, approaches and critique log ([c952398](https://github.com/Sultan1993/foureyes/commit/c9523987fa533cd062191e18a37693b748c8315d))
+
+
+### Miscellaneous Chores
+
+* **review:** runner build progress ([9c45c3a](https://github.com/Sultan1993/foureyes/commit/9c45c3a7e1cbc4edcf40135e02b2e29884d9d990))
+* **review:** runner build: all tasks complete ([b6ff866](https://github.com/Sultan1993/foureyes/commit/b6ff866fea2f9364184e8dbdf20139a1250f52c8))
+
+
+### Tests
+
+* **review:** runner smoke record: nested, isolated, read-only calls on both hosts ([640204f](https://github.com/Sultan1993/foureyes/commit/640204f5a0a24f4c76fada5a699784e94ad14f96))
+
 ## [1.4.6](https://github.com/Sultan1993/foureyes/compare/v1.4.5...v1.4.6) (2026-12-09)
 
 
