@@ -5,7 +5,8 @@
    "id": 0,
    "subject": "Task 1: Smoke: nested, isolated, read-only calls on both hosts",
    "description": "### Task 1: Smoke: nested, isolated, read-only calls on both hosts\n\n**Goal:** Prove on the laptop and the M2 that the runner's Claude and Codex call shapes work, cannot be hijacked by the reviewed checkout and cannot write, and record the decisions later tasks read.\n\n**Files:**\n- Create: `docs/foureyes/specs/2026-12-09-review-runner-smoke.md`\n\n**Acceptance Criteria:**\n- `START_SHA:` holds `git rev-parse HEAD` taken before this task's commit.\n- Probes P1\u2013P8 were each run as specified, including the control runs of P3, P4 and P7; `## Evidence` lists, per host and probe, the command, the exit status, the trimmed output and, for P3 and P4, the Bash tool events and their results.\n- The record starts with the sixteen contract lines in order, each with an allowed value.\n- `NESTED`, `BACKGROUND`, `UNTRUSTED`, `READ_ONLY`, `CRITIC_FINDS`, `CODEX_STDIN` and `M2` are `ok` and `CODEX_UNTRUSTED` is `ok` or `inconclusive`; any other value is this task's failure, reported with the evidence, and the build stops.\n- `READ_ONLY: ok` rests on a control file that exists, a production tool result showing an operating-system write error, and four absent files, on both hosts.\n- `SANDBOX` uses only keys found in the sandboxing and settings-reference pages and contains `<WORKTREE>`; `CODEX_ISOLATION` holds the arguments P7 accepted.\n- No token value appears in the record; scratch directories on both hosts and the background task are removed.\n\n**Verify:** `f=docs/foureyes/specs/2026-12-09-review-runner-smoke.md; grep -Eq '^START_SHA: [0-9a-f]{7,40}$' \"$f\" && grep -qx 'NESTED: ok' \"$f\" && grep -qx 'BACKGROUND: ok' \"$f\" && grep -qx 'UNTRUSTED: ok' \"$f\" && grep -qx 'READ_ONLY: ok' \"$f\" && grep -qx 'CRITIC_FINDS: ok' \"$f\" && grep -qx 'CODEX_STDIN: ok' \"$f\" && grep -Eqx 'CODEX_UNTRUSTED: (ok|inconclusive)' \"$f\" && grep -q '^CODEX_ISOLATION: -c ' \"$f\" && grep -qx 'M2: ok' \"$f\" && grep -Eqx 'PROMPT_FLAG: --(append-)?system-prompt' \"$f\" && grep -Eq '^ENV_DROP: CLAUDE_CODE_EFFORT_LEVEL' \"$f\" && grep -Eq '^SANDBOX: [{].*<WORKTREE>' \"$f\" && ! grep -q 'sk-ant-' \"$f\" && echo SMOKE-OK`\n\n```json:metadata\n{\"files\": [\"docs/foureyes/specs/2026-12-09-review-runner-smoke.md\"], \"modelTier\": \"frontier\", \"verifyCommand\": \"f=docs/foureyes/specs/2026-12-09-review-runner-smoke.md; grep -Eq '^START_SHA: [0-9a-f]{7,40}$' \\\"$f\\\" && grep -qx 'NESTED: ok' \\\"$f\\\" && grep -qx 'BACKGROUND: ok' \\\"$f\\\" && grep -qx 'UNTRUSTED: ok' \\\"$f\\\" && grep -qx 'READ_ONLY: ok' \\\"$f\\\" && grep -qx 'CRITIC_FINDS: ok' \\\"$f\\\" && grep -qx 'CODEX_STDIN: ok' \\\"$f\\\" && grep -Eqx 'CODEX_UNTRUSTED: (ok|inconclusive)' \\\"$f\\\" && grep -q '^CODEX_ISOLATION: -c ' \\\"$f\\\" && grep -qx 'M2: ok' \\\"$f\\\" && grep -Eqx 'PROMPT_FLAG: --(append-)?system-prompt' \\\"$f\\\" && grep -Eq '^ENV_DROP: CLAUDE_CODE_EFFORT_LEVEL' \\\"$f\\\" && grep -Eq '^SANDBOX: [{].*<WORKTREE>' \\\"$f\\\" && ! grep -q 'sk-ant-' \\\"$f\\\" && echo SMOKE-OK\", \"acceptanceCriteria\": [\"START_SHA holds git rev-parse HEAD taken before this task's commit\", \"Probes P1-P8 were each run as specified including the control runs of P3, P4 and P7; Evidence lists per host and probe the command, exit status, trimmed output and, for P3 and P4, the Bash tool events and results\", \"The record starts with the sixteen contract lines in order, each with an allowed value\", \"NESTED, BACKGROUND, UNTRUSTED, READ_ONLY, CRITIC_FINDS, CODEX_STDIN and M2 are ok and CODEX_UNTRUSTED is ok or inconclusive; otherwise the task fails with the evidence and the build stops\", \"READ_ONLY ok rests on an existing control file, a production tool result showing an operating-system write error, and four absent files, on both hosts\", \"SANDBOX uses only documented keys and contains <WORKTREE>; CODEX_ISOLATION holds the arguments P7 accepted\", \"No token value appears in the record; scratch directories on both hosts and the background task are removed\"], \"blockedBy\": []}\n```\n",
-   "blockedBy": []
+   "blockedBy": [],
+   "status": "completed"
   },
   {
    "id": 1,
@@ -13,7 +14,8 @@
    "description": "### Task 2: review-synth: prior kind, reintroduction, keys, renderRun\n\n**Goal:** Teach `review-synth.mjs` the prior kind with its reintroduction rule and record keys, and expose today's render step as `renderRun`, without changing what existing callers get.\n\n**Files:**\n- Modify: `skills/foureyes-review/lib/review-synth.mjs`\n- Modify: `skills/foureyes-review/lib/review-synth.test.mjs`\n\n**Acceptance Criteria:**\n- The six functions in the review-synth contract have the declared signatures; the unchanged exports are still exported.\n- Pooling, bucketing, records, report and digest behave as \"Prior, reintroduction and scope\" states, including: a group holding a finding with `reintroduced === true` never becomes prior; the Minor filter applies to prior entries; `reintroduced` is kept on the record.\n- The `render` CLI command calls `renderRun`; `pool` accepts the optional fourth argument.\n- With no prior given, `pool`, `bucket` and `render` differ from today in exactly the two places the contract names (`\"prior\": []`, the digest's `Note:` line).\n- The seven added tests exist under their exact names and pass; every existing test passes unchanged.\n\n**Verify:** `builder run node --test skills/foureyes-review/lib/review-synth.test.mjs`\n\n```json:metadata\n{\"files\": [\"skills/foureyes-review/lib/review-synth.mjs\", \"skills/foureyes-review/lib/review-synth.test.mjs\"], \"modelTier\": \"standard\", \"verifyCommand\": \"builder run node --test skills/foureyes-review/lib/review-synth.test.mjs\", \"acceptanceCriteria\": [\"The six contract functions have the declared signatures and the unchanged exports remain\", \"Pooling, bucketing, records, report and digest behave as specified, including: a group holding a reintroduced finding never becomes prior, the Minor filter applies to prior entries, reintroduced is kept on the record\", \"The render CLI calls renderRun and pool accepts the optional fourth argument\", \"With no prior, pool/bucket/render differ from today in exactly the two places the contract names\", \"The seven added tests exist under their exact names and pass; existing tests pass unchanged\"], \"blockedBy\": [1]}\n```\n",
    "blockedBy": [
     0
-   ]
+   ],
+   "status": "completed"
   },
   {
    "id": 2,
@@ -21,7 +23,8 @@
    "description": "### Task 3: Agents: PRIOR, reintroduced, inline POOL\n\n**Goal:** Make the review critic and the duplicate marker understand the runner's `PRIOR:` and `POOL:` blocks and the reintroduction rule.\n\n**Files:**\n- Modify: `agents/foureyes-review-critic.md`\n- Modify: `agents/foureyes-dedupe-critic.md`\n\n**Acceptance Criteria:**\n- The review critic's Inputs list has a `- PRIOR` bullet: optional; findings already reported in earlier reviews; do not report any of them again, under any title; a prior defect that was fixed and that the change under review brings back is reported as a new finding with `\"reintroduced\": true`, and the `reported at` commit is how to check.\n- The review critic's output format shows the optional `\"reintroduced\"` key; nothing else in it changes.\n- The marker's Inputs list has a `- POOL ` bullet (the JSON array, in the assignment) and no `POOL_FILE`.\n- The marker's judging section says entries whose id starts with `P` were reported in earlier reviews and carry less detail, that a new finding is grouped with one by the same same-defect test, and that a finding marked `reintroduced` is never grouped with a `P` entry.\n- Frontmatter, H1 headings and the materiality-bar text of both files are unchanged.\n\n**Verify:** `grep -q '^- PRIOR' agents/foureyes-review-critic.md && grep -q '\"reintroduced\"' agents/foureyes-review-critic.md && grep -q '^- POOL ' agents/foureyes-dedupe-critic.md && grep -q 'reintroduced' agents/foureyes-dedupe-critic.md && ! grep -q 'POOL_FILE' agents/foureyes-dedupe-critic.md && grep -q '^# foureyes-review duplicate marker' agents/foureyes-dedupe-critic.md && grep -q '^# foureyes-review critic' agents/foureyes-review-critic.md && echo AGENTS-OK`\n\n```json:metadata\n{\"files\": [\"agents/foureyes-review-critic.md\", \"agents/foureyes-dedupe-critic.md\"], \"modelTier\": \"standard\", \"verifyCommand\": \"grep -q '^- PRIOR' agents/foureyes-review-critic.md && grep -q '\\\"reintroduced\\\"' agents/foureyes-review-critic.md && grep -q '^- POOL ' agents/foureyes-dedupe-critic.md && grep -q 'reintroduced' agents/foureyes-dedupe-critic.md && ! grep -q 'POOL_FILE' agents/foureyes-dedupe-critic.md && grep -q '^# foureyes-review duplicate marker' agents/foureyes-dedupe-critic.md && grep -q '^# foureyes-review critic' agents/foureyes-review-critic.md && echo AGENTS-OK\", \"acceptanceCriteria\": [\"The review critic's Inputs list has a - PRIOR bullet: optional, already reported, never report again under any title, and a fixed-then-reintroduced prior defect is reported as new with reintroduced: true, checked against the reported-at commit\", \"The review critic's output format shows the optional reintroduced key and nothing else in it changes\", \"The marker's Inputs list has a - POOL bullet and no POOL_FILE\", \"The marker's judging section explains P ids, groups a new finding with one by the same-defect test, and never groups a reintroduced finding with a P entry\", \"Frontmatter, H1 headings and materiality-bar text of both files are unchanged\"], \"blockedBy\": [1]}\n```\n",
    "blockedBy": [
     0
-   ]
+   ],
+   "status": "completed"
   },
   {
    "id": 3,
@@ -29,7 +32,8 @@
    "description": "### Task 4: pipeline-stats: report kind prior\n\n**Goal:** Show records of kind `prior` as their own row in the reviews table.\n\n**Files:**\n- Modify: `scripts/pipeline-stats.mjs`\n- Modify: `scripts/pipeline-stats.test.mjs`\n\n**Acceptance Criteria:**\n- The reviews table prints a `prior` row when such records exist, after `refuted`.\n- The test `prior records are reported as their own kind` exists and passes; existing tests pass unchanged.\n\n**Verify:** `builder run node --test scripts/pipeline-stats.test.mjs`\n\n```json:metadata\n{\"files\": [\"scripts/pipeline-stats.mjs\", \"scripts/pipeline-stats.test.mjs\"], \"modelTier\": \"mechanical\", \"verifyCommand\": \"builder run node --test scripts/pipeline-stats.test.mjs\", \"acceptanceCriteria\": [\"The reviews table prints a prior row after refuted when such records exist\", \"The test 'prior records are reported as their own kind' exists and passes; existing tests pass unchanged\"], \"blockedBy\": [1]}\n```\n",
    "blockedBy": [
     0
-   ]
+   ],
+   "status": "completed"
   },
   {
    "id": 4,
@@ -37,7 +41,8 @@
    "description": "### Task 5: codex-critic.sh: prompt over stdin, review modes untrusted\n\n**Goal:** Remove the argument-size limit on critic prompts and pin the review modes' project trust, without changing the wrapper's interface.\n\n**Files:**\n- Modify: `scripts/codex-critic.sh`\n- Modify: `tests/codex-critic.test.sh`\n- Modify: `tests/stubs/codex`\n\n**Acceptance Criteria:**\n- In every mode Codex's argv ends with `-` and contains no prompt text; the composed prompt (body, assignment heading, inputs, closing instruction) arrives on its stdin byte for byte as it was composed before.\n- In `review`, `refute` and `dedupe` the argv carries the arguments on the smoke record's `CODEX_ISOLATION:` line with `<WORKTREE>` replaced by the working directory; the seam modes do not carry them.\n- The non-seam modes still replace the wrapper's shell with `codex`, and their stdout is still Codex's output unchanged.\n- Usage, modes, environment variables, GATE lines, timing line and exit codes are unchanged.\n- The stub writes its stdin to `$CODEX_STUB_STDIN` when that is set; `CODEX_STUB_ARGS` and `CODEX_STUB_VERDICT` behave as before.\n- The two added checks exist under their labels: the first sends at least 2 MB through `review` mode and compares the stub's captured stdin with what was sent. Every existing check passes.\n\n**Verify:** `builder run bash tests/codex-critic.test.sh`\n\n```json:metadata\n{\"files\": [\"scripts/codex-critic.sh\", \"tests/codex-critic.test.sh\", \"tests/stubs/codex\"], \"modelTier\": \"standard\", \"verifyCommand\": \"builder run bash tests/codex-critic.test.sh\", \"acceptanceCriteria\": [\"In every mode Codex's argv ends with - and holds no prompt text; the composed prompt arrives on stdin byte for byte\", \"review, refute and dedupe carry the smoke record's CODEX_ISOLATION arguments with <WORKTREE> replaced by the working directory; seam modes do not\", \"Non-seam modes still replace the wrapper's shell with codex and pass its stdout through unchanged\", \"Usage, modes, environment variables, GATE lines, timing line and exit codes are unchanged\", \"The stub writes its stdin to $CODEX_STUB_STDIN when set; CODEX_STUB_ARGS and CODEX_STUB_VERDICT behave as before\", \"The two added checks exist under their labels, the first sending at least 2 MB through review mode and comparing the captured stdin; every existing check passes\"], \"blockedBy\": [1]}\n```\n",
    "blockedBy": [
     0
-   ]
+   ],
+   "status": "completed"
   },
   {
    "id": 5,
@@ -47,7 +52,8 @@
     0,
     1,
     4
-   ]
+   ],
+   "status": "completed"
   },
   {
    "id": 6,
@@ -56,7 +62,8 @@
    "blockedBy": [
     2,
     5
-   ]
+   ],
+   "status": "completed"
   },
   {
    "id": 7,
@@ -64,7 +71,8 @@
    "description": "### Task 8: README, docs page and acceptance notes\n\n**Goal:** Make the user-facing descriptions of `/foureyes-review` match the runner.\n\n**Files:**\n- Modify: `README.md`\n- Modify: `docs/index.html`\n- Modify: `skills/foureyes-review/test/acceptance.md`\n\n**Acceptance Criteria:**\n- README's `/foureyes-review` section says a script (`review-run.mjs`) runs the reviews, marking, refutation and report, that the same script is available for a PR bot to adopt, and that findings matching an earlier review are listed under \"Seen in earlier reviews\". It does not say the bot already calls it.\n- The `review` entry of `docs/index.html` (its `how`, `sub` and `steps`) describes the same flow and mentions `review-run`; no step has the coordinator dispatching reviewers itself.\n- `acceptance.md` lists `node --test skills/foureyes-review/lib/review-run.test.mjs` under Automated and keeps the live fixture procedure, started as `/foureyes:foureyes-review --base HEAD~1`, expecting the runner's digest, exit 0, the `pct()` finding and no surviving Critical or Important finding on `isBlank()`.\n- No other section of the three files changes.\n\n**Verify:** `grep -q 'review-run.mjs' README.md && grep -q 'Seen in earlier reviews' README.md && ! grep -qi 'bot calls' README.md && grep -q 'review-run.test.mjs' skills/foureyes-review/test/acceptance.md && grep -q '/foureyes:foureyes-review' skills/foureyes-review/test/acceptance.md && grep -q 'review-run' docs/index.html && echo DOCS-OK`\n\n```json:metadata\n{\"files\": [\"README.md\", \"docs/index.html\", \"skills/foureyes-review/test/acceptance.md\"], \"modelTier\": \"standard\", \"verifyCommand\": \"grep -q 'review-run.mjs' README.md && grep -q 'Seen in earlier reviews' README.md && ! grep -qi 'bot calls' README.md && grep -q 'review-run.test.mjs' skills/foureyes-review/test/acceptance.md && grep -q '/foureyes:foureyes-review' skills/foureyes-review/test/acceptance.md && grep -q 'review-run' docs/index.html && echo DOCS-OK\", \"acceptanceCriteria\": [\"README's /foureyes-review section names review-run.mjs, says the script is available for a PR bot to adopt (not that the bot already calls it), and mentions Seen in earlier reviews\", \"The review entry of docs/index.html describes the same flow, mentions review-run, and no step has the coordinator dispatching reviewers\", \"acceptance.md lists the runner's node test under Automated and keeps the live fixture procedure started as /foureyes:foureyes-review --base HEAD~1, expecting the digest, exit 0, the pct() finding and no surviving Critical or Important isBlank() finding\", \"No other section of the three files changes\"], \"blockedBy\": [1]}\n```\n",
    "blockedBy": [
     0
-   ]
+   ],
+   "status": "completed"
   },
   {
    "id": 8,
@@ -89,5 +97,5 @@
    ]
   }
  ],
- "lastUpdated": "2026-12-09T21:29:36.169214Z"
+ "lastUpdated": "2026-12-09T22:07:51.322726Z"
 }
