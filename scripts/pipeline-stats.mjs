@@ -154,6 +154,7 @@ function findTelemetry(dir, depth = 0, out = []) {
 export function summariseInvestigations(files) {
   const angles = {}, status = {}, causeBy = {}, causeRound = {};
   const appeals = { kills: 0, disputed: 0, overturned: 0, overturnedCause: 0 };
+  const refutes = { attacked: 0, claimed: 0, held: 0 };
   let runs = 0, ownReading = 0, round2 = 0;
   for (const f of files) {
     let t; try { t = JSON.parse(readFileSync(f, 'utf8')); } catch { continue; }
@@ -166,6 +167,7 @@ export function summariseInvestigations(files) {
     }
     const hs = t.hypotheses || [];
     for (const h of hs) {
+      if (h.refute) { refutes.attacked += 1; if (h.refute !== 'none') refutes.claimed += 1; if (h.refute === 'held') refutes.held += 1; }
       if (!h.appeal) continue;
       appeals.kills += 1;
       if (h.appeal !== 'accepted') appeals.disputed += 1;
@@ -182,7 +184,7 @@ export function summariseInvestigations(files) {
       for (const a of as) angles[a].cause += 1;
     }
   }
-  return { runs, status, causeBy, causeRound, round2, appeals, ownReading, angles };
+  return { runs, status, causeBy, causeRound, round2, appeals, refutes, ownReading, angles };
 }
 
 function reportInvestigations(s) {
@@ -192,7 +194,10 @@ function reportInvestigations(s) {
   console.log(`needed round 2 (scouts): ${s.round2} · cause found in ${rd}`);
   const ap = s.appeals;
   console.log(`kills: ${ap.kills} · disputed by the author: ${ap.disputed} · overturned on re-test: ${ap.overturned} (${ap.overturnedCause} became the cause)`);
-  console.log('Scouts earn their place only if round 2 finds causes; the appeal only if it overturns kills.\n');
+  const rf = s.refutes;
+  console.log(`attacked survivors: ${rf.attacked} · disproof claimed: ${rf.claimed} · held when checked: ${rf.held}`);
+  console.log('Scouts earn their place only if round 2 finds causes; the appeal only if it overturns kills;');
+  console.log('the attack only if its disproofs hold.\n');
   console.log(`${pad('angle', 12)}${lpad('runs', 6)}${lpad('found', 7)}${lpad('facts', 7)}${lpad('cited', 7)}${lpad('→cause', 8)}`);
   for (const [a, x] of Object.entries(s.angles).sort((p, q) => q[1].cause - p[1].cause || q[1].cited - p[1].cited)) {
     console.log(`${pad(a, 12)}${lpad(x.runs, 6)}${lpad(x.found, 7)}${lpad(x.findings, 7)}${lpad(x.cited, 7)}${lpad(x.cause, 8)}`);

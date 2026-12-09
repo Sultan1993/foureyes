@@ -181,24 +181,25 @@ test('investigation telemetry: per-angle cited and led-to-cause counts', () => {
   assert.equal(s.ownReading, 0);
 });
 
-test('investigation telemetry: rounds and appeals', () => {
+test('investigation telemetry: rounds, appeals and checked refutations', () => {
   const d = mkdtempSync(join(tmpdir(), 'ps-inv2-'));
   const a = join(d, 'a.telemetry.json');
   const b = join(d, 'b.telemetry.json');
   writeFileSync(a, JSON.stringify({ v: 2, status: 'ESTABLISHED', rounds: 1, angles: {},
     hypotheses: [
-      { by: 'fable', round: 1, basedOn: [], test: 'SURVIVES', appeal: 'overturned', refuted: false, cause: true },
-      { by: 'sol', round: 1, basedOn: [], test: 'KILLED', appeal: 'accepted', refuted: null, cause: false },
+      { by: 'fable', round: 1, basedOn: [], test: 'SURVIVES', appeal: 'overturned', refute: 'failed', cause: true },
+      { by: 'sol', round: 1, basedOn: [], test: 'KILLED', appeal: 'accepted', refute: null, cause: false },
     ] }));
   writeFileSync(b, JSON.stringify({ v: 2, status: 'LIKELY', rounds: 2, angles: { recent: 1 },
     hypotheses: [
-      { by: 'both', round: 1, basedOn: [], test: 'KILLED', appeal: 'upheld', refuted: null, cause: false },
-      { by: 'sol', round: 2, basedOn: ['recent-1'], test: 'SURVIVES', appeal: null, refuted: false, cause: true },
+      { by: 'both', round: 1, basedOn: [], test: 'SURVIVES', appeal: null, refute: 'held', cause: false },
+      { by: 'sol', round: 2, basedOn: ['recent-1'], test: 'SURVIVES', appeal: null, refute: 'none', cause: true },
     ] }));
   const s = summariseInvestigations([a, b]);
   assert.equal(s.round2, 1);
   assert.deepEqual(s.causeRound, { 1: 1, 2: 1 });
-  assert.deepEqual(s.appeals, { kills: 3, disputed: 2, overturned: 1, overturnedCause: 1 });
+  assert.deepEqual(s.appeals, { kills: 2, disputed: 1, overturned: 1, overturnedCause: 1 });
+  assert.deepEqual(s.refutes, { attacked: 3, claimed: 2, held: 1 });
   assert.equal(s.ownReading, 1);
   assert.deepEqual(s.angles.recent, { runs: 1, found: 1, findings: 1, cited: 1, cause: 1 });
 });

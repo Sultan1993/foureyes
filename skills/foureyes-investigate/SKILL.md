@@ -178,7 +178,9 @@ When something reached `SURVIVES`, go to Step 5. When nothing did, go to Step 4.
 
 ## Step 4 — Nothing survived: scouts widen, both models try again
 
-Only when no hypothesis reached `SURVIVES` after the appeals.
+Only when nothing is left standing: no hypothesis reached `SURVIVES` in Step 3
+(after the appeals), or Step 5 killed every survivor. Either way the kills go on
+the ruled-out list the proposers get below.
 
 **Budget: at most 2 rounds of hypothesise-then-test.** This is the second and
 last. After it, conclude with what you have: an investigation that re-reads
@@ -224,16 +226,34 @@ whatever survives goes to Step 5, and if nothing does, go to Step 6.
 
 ## Step 5 — The other model attacks the survivors
 
-Cross-refute, never self-refute: a Fable hypothesis goes to Sol, a Sol hypothesis
-goes to Claude, and one both proposed goes to whichever has not yet argued
-against it. Batch these in ONE message.
+Never only the author: a Fable hypothesis goes to Sol, a Sol hypothesis goes to
+Fable, and one both proposed goes to Sol. One attacker is enough there: a model
+arguing against its own idea rarely finds anything, and the agreed cause already
+passed Step 3's test. The attack is still worth having because each Step 3 test
+was the author's own choice of disproof, and the other model picks a different
+one. Batch these in ONE message.
 
 ```bash
 printf '%s\n' "REFUTE" "HYPOTHESIS: <claim>" "MECHANISM: <...>" \
   "EVIDENCE: <what the scout observed>" | CODEX_CRITIC_MODEL=gpt-6.2-astra CODEX_CRITIC_EFFORT=medium "$WRAP" investigate
 ```
 …or `foureyes-investigator`, `model: fable`, with Assignment REFUTE. Each returns
-`REFUTED: yes|no` and `BECAUSE:`.
+`REFUTED: yes|no`, `BECAUSE:`, and for `yes` a `FACT:` to check.
+
+**A refutation is checked, never taken on argument.** For each `REFUTED: yes`,
+dispatch `foureyes-scout` with Assignment E, `model: sonnet`, giving the
+hypothesis and the refuter's `FACT` as the observation to make; independent
+checks go in ONE message. Do not weigh the argument against the test the
+hypothesis already passed — the check decides:
+- `KILLED` → the refutation held. Strike the hypothesis and record it under
+  ruled-out with the fact.
+- `SURVIVES` or `INCONCLUSIVE` → the refutation failed. The hypothesis stands,
+  and the report says it was attacked and the attack did not hold.
+
+A `REFUTED: yes` with no `FACT` counts as `no`: there is nothing to check.
+
+If this kills every survivor and this was round one, go to Step 4. In round two,
+go to Step 6.
 
 A refuter that errors or is unparseable counts as **not refuted** — conservative
 on infrastructure failure, because a flaky call must never silently delete a real
@@ -285,7 +305,7 @@ proposer's block, a test verdict or a refuter's answer. One object:
  "angles": {"recent": 2, "errors": 0, "surface": 3, "dataflow": 1, "config": 0, "deps": 1},
  "hypotheses": [{"claim": "<one line>", "by": "fable|sol|both", "round": 2, "basedOn": ["recent-2"],
    "test": "KILLED|SURVIVES|INCONCLUSIVE|UNTESTED", "appeal": "accepted",
-   "refuted": null, "cause": false}]}
+   "refute": null, "cause": false}]}
 ```
 `angles` is `{}` unless Step 4 ran; then it holds the number of findings each
 scout returned, `0` for nothing found, and only the angles that ran. `round` is
@@ -295,7 +315,9 @@ is the final verdict, after any appeal. `appeal` is `null` unless the first test
 killed it; then `accepted` (the author agreed), `upheld` (disputed, and the
 re-test killed it again) or `overturned` (disputed, and the re-test did not
 kill it).
-`refuted` is `null` when the hypothesis never reached Step 5. `cause` is `true`
+`refute` is `null` when the hypothesis never reached Step 5; otherwise `none`
+(no disproof claimed, no `FACT`, or the call failed), `held` (the check killed
+it) or `failed` (the check did not). `cause` is `true`
 for the one hypothesis the report names as CAUSE, and only when STATUS is
 ESTABLISHED or LIKELY.
 

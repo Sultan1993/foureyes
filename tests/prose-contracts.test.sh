@@ -412,8 +412,11 @@ check "31d all six angles are swept" \
   'for a in recent errors surface dataflow config deps; do grep -q "| \`$a\` |" "$IV" || exit 1; done'
 # Measured 2026-12-09: scouts before blind proposers added 76% cost and changed no result.
 check "31e round one proposes blind, scouts wait for a round with no survivor" \
-  '! sed -n "/^## Step 2/,/^## Step 3/p" "$IV" | grep -q "SCOUT FINDINGS" && has "$IV" "Only when no hypothesis reached"'
+  '! sed -n "/^## Step 2/,/^## Step 3/p" "$IV" | grep -q "SCOUT FINDINGS" && has "$IV" "Only when nothing is left standing"'
 # A Sonnet test that looks in the wrong place must not silently kill a true cause.
+# An argument against a hypothesis that passed a test is weighed by nobody: it is checked.
+check "31g a refutation is checked, never taken on argument" \
+  'has "$IV" "A refutation is checked, never taken on argument" && grep -q "FACT:" "$AG/foureyes-investigator.md" && grep -q "FACT:" "$AG/foureyes-investigate-critic.md"'
 check "31f the author may dispute a kill, once" \
   'has "$IV" "dispute a kill, once" && grep -q "APPEAL" "$AG/foureyes-investigator.md" && grep -q "APPEAL" "$AG/foureyes-investigate-critic.md"'
 

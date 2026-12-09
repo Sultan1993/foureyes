@@ -67,7 +67,9 @@ The coordinator pipes ONE of these:
   scouts' findings. Read the code yourself. Emit the block below.
 - **REFUTE** — one hypothesis, with its evidence. Try to KILL it: find the fact
   that makes it impossible. Emit `REFUTED: yes|no` then `BECAUSE: <the specific
-  fact, with where you found it>`. Default to `no` only when you genuinely cannot
+  fact, with where you found it>`. For `yes`, add `FACT: <the file:line to read or
+  the command to run that shows it>` — someone will make that observation, and a
+  refutation they cannot check counts as `no`. Default to `no` only when you genuinely cannot
   find a contradiction — "I could not refute it" is a real result, but "it still
   sounds plausible" is not a reason to spare it.
 - **APPEAL** — hypotheses of yours that a test KILLED, each with the observation

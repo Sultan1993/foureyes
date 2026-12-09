@@ -362,7 +362,7 @@ const CMD=[
  {id:'4',ph:'gather',t:'Nothing survived: scouts sweep, both try again',a:['sub','sol'],par:1,
   d:'Only when a round kills everything. Six searches in parallel: what changed recently, where errors get swallowed, the area you named, what touches the same data, config, and dependencies. They report facts with file and line numbers and never guess at causes. Both models then propose again with those facts and everything ruled out. Two rounds at most.'},
  {id:'5',ph:'review',t:'The other model attacks what survived',a:['sol','sub'],par:1,
-  d:'Whatever is left goes to the family that did not propose it, with an instruction to find the fact that makes it impossible.'},
+  d:'Whatever is left goes to the family that did not propose it, with an instruction to find the fact that makes it impossible. A claimed disproof is checked against the code, never taken on argument; if it holds and nothing is left, the second round starts.'},
  {id:'6',ph:'finish',t:'A conclusion, or an honest no',a:['coord'],
   d:'Either the cause with the observation that proves it, or "not established" — with everything now ruled out. The second is a real result: the next attempt starts from what you already eliminated instead of from nothing.'}]}
 ,
