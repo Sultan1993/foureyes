@@ -112,7 +112,12 @@ Then put the run dir INSIDE the repository's shared git directory, never in the
 worktree:
 ```bash
 RUN="$(git rev-parse --path-format=absolute --git-common-dir)/foureyes-review/$RID"; mkdir -p "$RUN"
+ROUND=1; [ -n "$BRANCH" ] && ROUND=$(( 1 + $(cat "$(dirname "$RUN")"/*/meta.json 2>/dev/null | jq -s --arg b "$BRANCH" '[.[] | select(.branch == $b)] | length') ))
 ```
+`ROUND` is which review of this branch this is (earlier runs record their branch).
+From review 3 on, Minor findings are not refuted and not listed (`MINOR_ROUNDS` in
+review-synth): later reviews mostly see fix-up commits, where nits only invite
+more nit-fix rounds.
 The shared (common) git dir, not `--git-dir`: from a linked worktree `--git-dir`
 is that worktree's own folder, deleted with it, and the run's record is what the
 ledger reads later.
@@ -149,7 +154,7 @@ Run BOTH concurrently (issue the Bash and Agent calls in ONE message):
 Parse each result to `{verdict, summary, findings}`:
 - Extract the first `{`…`}` JSON object (strip any stray prose/fence) and `JSON.parse`.
 - If Codex output is not valid JSON (e.g. `VERDICT: NEEDS-HUMAN`) → Codex is DOWN: set `codex = {findings: []}` and `note = "single-model, unverified (Codex unavailable)"`. Do the same defensively for Claude.
-Write `$RUN/claude.json` and `$RUN/codex.json` (each `{findings:[...]}`), and `$RUN/meta.json` = `{target, base, head, branch:<BRANCH>, date:<YYYY-MM-DD>, claudeModel:<--claude-model or "fable">, codexModel:<--codex-model or "gpt-6.2-astra">, note}` (so the report header names the models actually used, and the ledger can later find where fixes landed).
+Write `$RUN/claude.json` and `$RUN/codex.json` (each `{findings:[...]}`), and `$RUN/meta.json` = `{target, base, head, branch:<BRANCH>, round:<ROUND>, date:<YYYY-MM-DD>, claudeModel:<--claude-model or "fable">, codexModel:<--codex-model or "gpt-6.2-astra">, note}` (so the report header names the models actually used, and the ledger can later find where fixes landed).
 
 ## Step 4 — Both models mark duplicates, a script combines the marks
 Which findings are the same defect is a judgment, so neither you nor one model
@@ -183,7 +188,7 @@ everything else is a **single**. Read `bucket.json` → `{agreed, single}`. If
 `single` is empty, `refutations = {}` (skip Step 5).
 
 ## Step 5 — Cross-refute singles (parallel)
-For each single finding, the OTHER model refutes. Build a refute input per finding:
+For each single finding, the OTHER model refutes (from `ROUND` 3, skip Minor singles: the report leaves them out). Build a refute input per finding:
 ```
 WORKTREE: <WT>
 BASE_SHA: <BASE>

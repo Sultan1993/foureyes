@@ -445,6 +445,8 @@ check "32c review takes the change's intent, never the newest spec" \
 # The record the ledger and a learning agent read: every finding and what became of it.
 check "32d every review leaves findings.json" \
   'grep -q "findings.json" "$SK/foureyes-review/lib/review-synth.mjs" && grep -q "reviewRecords" "$ROOT/scripts/pipeline-stats.mjs"'
+check "32f a review knows its round and passes it to render" \
+  'grep -q "round:<ROUND>" "$RV" && grep -q "select(.branch == \$b)" "$RV"'
 # Field-tested on the M2 PR bot: Important means a real caller can hit it, on its own.
 check "32e reviewer and refuter rate against the same materiality bar" \
   'has "$ROOT/agents/foureyes-review-critic.md" "materiality bar: (a)" && has "$ROOT/agents/foureyes-refute-critic.md" "materiality bar: (a)" && has "$ROOT/agents/foureyes-refute-critic.md" "is not a finding at any severity" && has "$ROOT/agents/foureyes-review-critic.md" "never report it as Minor"'

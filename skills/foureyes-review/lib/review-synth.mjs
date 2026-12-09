@@ -3,6 +3,10 @@
 import { writeFileSync, readFileSync, mkdirSync } from 'node:fs';
 
 export const SEVERITY_RANK = { Critical: 0, Important: 1, Minor: 2 };
+// Minor findings are listed only in a branch's first MINOR_ROUNDS reviews: later reviews
+// mostly see fix-up commits, where nits invite more nit-fix rounds. Callers (the M2 PR bot too) read this.
+export const MINOR_ROUNDS = 2;
+export const listsMinor = round => !(round > MINOR_ROUNDS);
 export const DIMENSIONS = ['correctness', 'security', 'performance', 'tests', 'api-design', 'over-engineering'];
 const lowerOf = (a, b) => ((SEVERITY_RANK[a] ?? 3) >= (SEVERITY_RANK[b] ?? 3) ? a : b);
 const higherOf = (a, b) => (lowerOf(a, b) === a ? b : a);
@@ -206,8 +210,10 @@ function main(argv) {
     const bucket = readJson(bucketPath);
     const refutations = refutePath && refutePath !== '-' ? readJson(refutePath) : {};
     const meta = metaPath ? readJson(metaPath) : {};
-    const ranked = applyRefutations(bucket, refutations);
-    const refuted = refutedFindings(bucket, refutations);
+    const keep = f => listsMinor(meta.round) || f.severity !== 'Minor';
+    const ranked = applyRefutations(bucket, refutations).filter(keep);
+    const refuted = refutedFindings(bucket, refutations).filter(keep);
+    if (!listsMinor(meta.round)) meta.note = [meta.note, `review ${meta.round} of this branch: Minor findings are listed only in the first ${MINOR_ROUNDS}`].filter(Boolean).join('; ');
     mkdirSync(outDir, { recursive: true });
     writeFileSync(`${outDir}/report.md`, renderReport(meta, ranked, refuted));
     writeFileSync(`${outDir}/findings.json`, JSON.stringify({ meta, findings: findingRecords(meta, ranked, refuted) }, null, 1));

@@ -1,8 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  poolFindings, bucketFindings, rankFindings, applyRefutations, renderReport, refutedFindings, findingRecords,
+  poolFindings, bucketFindings, rankFindings, applyRefutations, renderReport, refutedFindings, findingRecords, listsMinor,
 } from './review-synth.mjs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 
 const mk = (o = {}) => ({
   severity: 'Important', dimension: 'correctness', file: 'a.js', line: 10,
@@ -150,4 +153,22 @@ test('findingRecords keeps every finding with what became of it', () => {
   const recs = findingRecords({}, applyRefutations(bucket, refs), refutedFindings(bucket, refs));
   assert.deepEqual(recs.map((r) => r.kind).sort(), ['confirmed', 'refuted']);
   assert.equal(recs.find((r) => r.kind === 'refuted').refuteFact, 'b.js:3');
+});
+
+test('Minor findings are listed in a branch\'s first two reviews only', () => {
+  assert.ok(listsMinor(undefined) && listsMinor(1) && listsMinor(2) && !listsMinor(3));
+  const d = mkdtempSync(`${tmpdir()}/synth-round-`);
+  const bucket = { agreed: [], single: [{ ...mk({ title: 'nit', severity: 'Minor' }), id: 's0', raisedBy: ['claude'] },
+    { ...mk(), id: 's1', raisedBy: ['codex'] }] };
+  writeFileSync(`${d}/bucket.json`, JSON.stringify(bucket));
+  const render = (round) => {
+    writeFileSync(`${d}/meta.json`, JSON.stringify({ target: 't', round }));
+    execFileSync('node', [new URL('./review-synth.mjs', import.meta.url).pathname, 'render', `${d}/bucket.json`, '-', d, `${d}/meta.json`]);
+    return readFileSync(`${d}/report.md`, 'utf8');
+  };
+  assert.match(render(2), /\[Minor\] nit/);
+  const r3 = render(3);
+  assert.doesNotMatch(r3, /nit/);
+  assert.match(r3, /null deref crash/);
+  assert.match(r3, /review 3 of this branch: Minor findings are listed only in the first 2/);
 });
