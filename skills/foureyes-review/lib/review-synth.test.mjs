@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  poolFindings, bucketFindings, rankFindings, applyRefutations, renderReport, refutedFindings, findingRecords, listsMinor,
+  poolFindings, bucketFindings, rankFindings, applyRefutations, renderReport, refutedFindings, findingRecords, listsMinor, renderDigest, renderRun,
 } from './review-synth.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
@@ -171,4 +171,89 @@ test('Minor findings are listed in a branch\'s first two reviews only', () => {
   assert.doesNotMatch(r3, /nit/);
   assert.match(r3, /null deref crash/);
   assert.match(r3, /review 3 of this branch: Minor findings are listed only in the first 2/);
+});
+
+const PRIOR = [{ key: 'r1#1', file: 'a.js', line: 10, severity: 'Important', title: 'old bug', head: 'abcdef1234' }];
+const withPrior = (claude, codex, tie, tieB = tie) => {
+  const { pool, key } = poolFindings(claude, codex, PRIOR);
+  const g = (on) => (on ? { groups: [pool.filter((f) => f.id === 'P1' || f.title === 'new title').map((f) => f.id)] } : { groups: [] });
+  return { pool, key, ...bucketFindings(pool, key, g(tie), g(tieB)) };
+};
+
+test('prior entries pool under P ids after the findings', () => {
+  const { pool, key } = poolFindings([mk({ title: 'zeta' })], [mk({ title: 'alpha' })], PRIOR);
+  assert.deepEqual(pool.map((f) => f.id), ['F1', 'F2', 'P1']);
+  assert.deepEqual(pool[2], { id: 'P1', prior: 'r1#1', severity: 'Important', file: 'a.js', line: 10, title: 'old bug' });
+  assert.deepEqual(key, { F1: 'codex', F2: 'claude' });
+});
+
+test('a group both markers tie to a prior becomes prior, not agreed or single', () => {
+  const r = withPrior([mk({ title: 'new title' })], [], true);
+  assert.equal(r.agreed.length + r.single.length, 0);
+  assert.equal(r.prior.length, 1);
+  assert.equal(r.prior[0].priorKey, 'r1#1');
+  assert.equal(r.prior[0].id, 'p0');
+  assert.deepEqual(r.prior[0].raisedBy, ['claude']);
+});
+
+test('one marker tying a finding to a prior leaves it a single', () => {
+  const r = withPrior([mk({ title: 'new title' })], [], true, false);
+  assert.equal(r.prior.length, 0);
+  assert.equal(r.single.length, 1);
+});
+
+test('a reintroduced finding is never tied to a prior', () => {
+  const r = withPrior([mk({ title: 'new title', reintroduced: true })], [], true);
+  assert.equal(r.prior.length, 0);
+  assert.equal(r.single.length, 1);
+  assert.equal(r.single[0].reintroduced, true);
+  assert.equal(r.single[0].priorKey, undefined);
+  const [rec] = findingRecords({}, r.single.map((s) => ({ ...s, refute: 'unsure' })), []);
+  assert.equal(rec.reintroduced, true);
+});
+
+test('prior-matched findings get their own section and are not counted', () => {
+  const r = withPrior([mk({ title: 'new title' })], [], true);
+  const meta = { priorCount: 1, note: 'n' };
+  const md = renderReport(meta, [], [], r.prior);
+  assert.match(md, /## Seen in earlier reviews/);
+  assert.match(md, /- Earlier findings given to the reviewers: 1/);
+  assert.match(md, /- Findings: 0 Critical, 0 Important, 0 Minor/);
+  const digest = renderDigest(meta, [], [], r.prior);
+  assert.match(digest, /^foureyes-review: 0 Critical, 0 Important, 0 Minor/);
+  assert.match(digest, /\n  \+ 1 seen in earlier reviews/);
+  assert.match(digest, /\n  Note: n$/);
+});
+
+test('records carry a key and prior records the key they matched', () => {
+  const r = withPrior([mk({ title: 'new title' }), mk({ title: 'other', file: 'b.js' })], [], true);
+  const single = r.single.map((s) => ({ ...s, refute: 'confirmed' }));
+  const recs = findingRecords({ run: 'run7' }, single, [], r.prior);
+  assert.deepEqual(recs.map((x) => x.key), ['run7#1', 'run7#2']);
+  assert.equal(recs[1].kind, 'prior');
+  assert.equal(recs[1].priorKey, 'r1#1');
+  assert.equal(findingRecords({}, single, [])[0].key, undefined);
+  const d = mkdtempSync(`${tmpdir()}/synth-prior-`);
+  const minorPrior = { ...r.prior[0], severity: 'Minor' };
+  assert.doesNotMatch(renderRun({ agreed: [], single: [], prior: [minorPrior] }, {}, { round: 3 }, d), /seen in earlier/);
+  assert.match(renderRun({ agreed: [], single: [], prior: [minorPrior] }, {}, { round: 2 }, d), /\+ 1 seen in earlier/);
+});
+
+test('the CLI without a prior file behaves as before', () => {
+  const d = mkdtempSync(`${tmpdir()}/synth-cli-`);
+  const cli = (...a) => execFileSync('node', [new URL('./review-synth.mjs', import.meta.url).pathname, ...a], { encoding: 'utf8' });
+  writeFileSync(`${d}/c.json`, JSON.stringify({ findings: [mk({ title: 'a' })] }));
+  writeFileSync(`${d}/x.json`, JSON.stringify({ findings: [] }));
+  assert.match(cli('pool', `${d}/c.json`, `${d}/x.json`, d), /1 findings pooled/);
+  assert.deepEqual(JSON.parse(readFileSync(`${d}/pool.json`, 'utf8')).map((f) => f.id), ['F1']);
+  const bucket = cli('bucket', `${d}/pool.json`, `${d}/pool-key.json`, '-', '-');
+  assert.equal(JSON.parse(bucket).prior.length, 0);
+  writeFileSync(`${d}/b.json`, bucket);
+  writeFileSync(`${d}/meta.json`, JSON.stringify({ target: 't', round: 1, note: 'hello' }));
+  const digest = cli('render', `${d}/b.json`, '-', d, `${d}/meta.json`);
+  assert.match(digest, /\[Important\] a/);
+  assert.doesNotMatch(digest, /seen in earlier/);
+  assert.match(digest, /\n  Note: hello$/);
+  assert.doesNotMatch(readFileSync(`${d}/report.md`, 'utf8'), /Seen in earlier/);
+  assert.equal(JSON.parse(readFileSync(`${d}/findings.json`, 'utf8')).findings[0].key, undefined);
 });

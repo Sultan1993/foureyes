@@ -13,7 +13,8 @@ const higherOf = (a, b) => (lowerOf(a, b) === a ? b : a);
 
 // One anonymous pool for the duplicate markers: no reviewer named, ordered by
 // content (title, then place) so neither the order nor the ids reveal authorship.
-export function poolFindings(claude = [], codex = []) {
+// Prior entries (earlier listed findings) follow the findings as P1..Pn; the key names only F ids.
+export function poolFindings(claude = [], codex = [], prior = []) {
   const all = [...claude.map((f) => [f, 'claude']), ...codex.map((f) => [f, 'codex'])];
   all.sort(([a], [b]) => String(a.title).localeCompare(String(b.title))
     || String(a.file).localeCompare(String(b.file)) || (a.line || 0) - (b.line || 0));
@@ -24,6 +25,9 @@ export function poolFindings(claude = [], codex = []) {
     const { raisedBy, agreed, ...rest } = f;
     pool.push({ id, ...rest });
     key[id] = by;
+  });
+  prior.forEach((p, i) => {
+    pool.push({ id: `P${i + 1}`, prior: p.key, severity: p.severity, file: p.file, line: p.line, title: p.title });
   });
   return { pool, key };
 }
@@ -56,11 +60,20 @@ export function bucketFindings(pool = [], key = {}, marksA = null, marksB = null
   }
   const agreed = [];
   const single = [];
-  for (const members of groups.values()) {
+  const prior = [];
+  const isP = (f) => 'prior' in f;
+  for (const all of groups.values()) {
+    const ps = all.filter(isP);
+    const members = all.filter((f) => !isP(f));
+    if (!members.length) continue; // only prior entries: nothing new to show
     const sev = {};
     for (const f of members) sev[key[f.id]] = sev[key[f.id]] ? higherOf(sev[key[f.id]], f.severity) : f.severity;
     const models = Object.keys(sev).sort();
-    if (models.length === 2) {
+    // A reintroduced finding is never prior: its P entries are ignored and it buckets like any other.
+    if (ps.length && !members.some((f) => f.reintroduced === true)) {
+      const rep = members.reduce((m, f) => (higherOf(m.severity, f.severity) === f.severity ? f : m));
+      prior.push({ ...rep, raisedBy: models, agreed: false, priorKey: ps[0].prior, id: `p${prior.length}` });
+    } else if (models.length === 2) {
       // Both models raised it: it counts only as severe as BOTH rate it.
       const severity = lowerOf(sev.claude, sev.codex);
       agreed.push({ ...members[0], severity, severities: sev, raisedBy: ['claude', 'codex'], agreed: true });
@@ -70,7 +83,7 @@ export function bucketFindings(pool = [], key = {}, marksA = null, marksB = null
     }
   }
   single.forEach((s, i) => { s.id = `s${i}`; });
-  return { agreed, single };
+  return { agreed, single, prior };
 }
 
 export function rankFindings(findings) {
@@ -116,11 +129,13 @@ export function refutedFindings(bucket, refutations = {}) {
 
 // One record per finding, kept in the run dir: what the ledger reads later to see
 // which findings were acted on, and what an agent learning from reviews reads.
-export function findingRecords(meta, ranked, refuted) {
-  const kind = (f) => (f.agreed ? 'agreed' : f.refute);
-  return [...ranked, ...refuted].map((f) => ({
+export function findingRecords(meta, ranked, refuted, prior = []) {
+  const kind = (f) => (f.priorKey ? 'prior' : f.agreed ? 'agreed' : f.refute);
+  return [...ranked, ...refuted, ...prior].map((f, i) => ({
+    ...(meta.run ? { key: `${meta.run}#${i + 1}` } : {}),
     kind: kind(f), severity: f.severity, dimension: f.dimension, raisedBy: f.raisedBy,
     file: f.file, line: f.line, title: f.title, why: f.why, failure_scenario: f.failure_scenario, fix: f.fix,
+    ...(f.reintroduced ? { reintroduced: true } : {}), ...(f.priorKey ? { priorKey: f.priorKey } : {}),
     ...(f.refuteReason ? { refuteReason: f.refuteReason } : {}), ...(f.refuteFact ? { refuteFact: f.refuteFact } : {}),
   }));
 }
@@ -137,13 +152,14 @@ const REFUTE_NOTE = {
   failed: (o) => `the other model (${o}) failed to check it`,
 };
 
-export function renderReport(meta, ranked, refuted = []) {
+export function renderReport(meta, ranked, refuted = [], prior = []) {
   const c = counts(ranked);
   const out = [];
   out.push(`# foureyes-review — ${meta.target || 'diff'}`, '');
   out.push(`- Base \`${meta.base || '?'}\` → Head \`${meta.head || '?'}\``);
   out.push(`- Reviewers: Claude (${meta.claudeModel || 'fable'}) + Codex (${meta.codexModel || 'gpt-6.2-astra'})`);
   if (meta.note) out.push(`- Note: ${meta.note}`);
+  if (meta.priorCount > 0) out.push(`- Earlier findings given to the reviewers: ${meta.priorCount}`);
   out.push(`- Findings: ${c.Critical} Critical, ${c.Important} Important, ${c.Minor} Minor`, '');
   if (!ranked.length) out.push('_No surviving findings._', '');
   for (const f of ranked) {
@@ -169,17 +185,39 @@ export function renderReport(meta, ranked, refuted = []) {
     }
     out.push('');
   }
+  if (prior.length) {
+    out.push('## Seen in earlier reviews', '', 'Already listed in an earlier review of this scope and not new; not counted above.', '');
+    for (const f of prior) {
+      out.push(`- [${f.severity}] ${f.title} (\`${f.file}${f.line ? `:${f.line}` : ''}\`, ${f.raisedBy.join(' + ')}) — earlier finding \`${f.priorKey}\``);
+    }
+    out.push('');
+  }
   return `${out.join('\n')}\n`;
 }
 
-export function renderDigest(meta, ranked, refuted = []) {
+export function renderDigest(meta, ranked, refuted = [], prior = []) {
   const c = counts(ranked);
   const top = ranked.slice(0, 5).map((f) => {
     const tag = f.raisedBy.length === 2 ? 'both' : f.raisedBy[0];
     return `  [${f.severity}] ${f.title} (${f.file}${f.line ? `:${f.line}` : ''}, ${tag})`;
   });
   const more = refuted.length ? [`  + ${refuted.length} refuted (listed with the fact in the report)`] : [];
-  return [`foureyes-review: ${c.Critical} Critical, ${c.Important} Important, ${c.Minor} Minor`, ...top, ...more].join('\n');
+  const seen = prior.length ? [`  + ${prior.length} seen in earlier reviews`] : [];
+  const note = meta.note ? [`  Note: ${meta.note}`] : [];
+  return [`foureyes-review: ${c.Critical} Critical, ${c.Important} Important, ${c.Minor} Minor`, ...top, ...more, ...seen, ...note].join('\n');
+}
+
+// Today's render step: apply refutations and the Minor filter, write report.md and findings.json, return the digest.
+export function renderRun(bucket, refutations, meta, outDir) {
+  const keep = f => listsMinor(meta.round) || f.severity !== 'Minor';
+  const ranked = applyRefutations(bucket, refutations).filter(keep);
+  const refuted = refutedFindings(bucket, refutations).filter(keep);
+  const prior = rankFindings(bucket.prior || []).filter(keep);
+  if (!listsMinor(meta.round)) meta.note = [meta.note, `review ${meta.round} of this branch: Minor findings are listed only in the first ${MINOR_ROUNDS}`].filter(Boolean).join('; ');
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(`${outDir}/report.md`, renderReport(meta, ranked, refuted, prior));
+  writeFileSync(`${outDir}/findings.json`, JSON.stringify({ meta, findings: findingRecords(meta, ranked, refuted, prior) }, null, 1));
+  return renderDigest(meta, ranked, refuted, prior);
 }
 
 // ---- CLI ----
@@ -192,8 +230,8 @@ function main(argv) {
     try { return JSON.parse(readFileSync(p, 'utf8').match(/\{[\s\S]*\}/)[0]); } catch { return null; }
   };
   if (cmd === 'pool') {
-    const [claudePath, codexPath, outDir] = rest;
-    const { pool, key } = poolFindings(readJson(claudePath).findings || [], readJson(codexPath).findings || []);
+    const [claudePath, codexPath, outDir, priorPath] = rest;
+    const { pool, key } = poolFindings(readJson(claudePath).findings || [], readJson(codexPath).findings || [], priorPath ? readJson(priorPath) : []);
     mkdirSync(outDir, { recursive: true });
     writeFileSync(`${outDir}/pool.json`, JSON.stringify(pool, null, 1));
     writeFileSync(`${outDir}/pool-key.json`, JSON.stringify(key));
@@ -210,17 +248,10 @@ function main(argv) {
     const bucket = readJson(bucketPath);
     const refutations = refutePath && refutePath !== '-' ? readJson(refutePath) : {};
     const meta = metaPath ? readJson(metaPath) : {};
-    const keep = f => listsMinor(meta.round) || f.severity !== 'Minor';
-    const ranked = applyRefutations(bucket, refutations).filter(keep);
-    const refuted = refutedFindings(bucket, refutations).filter(keep);
-    if (!listsMinor(meta.round)) meta.note = [meta.note, `review ${meta.round} of this branch: Minor findings are listed only in the first ${MINOR_ROUNDS}`].filter(Boolean).join('; ');
-    mkdirSync(outDir, { recursive: true });
-    writeFileSync(`${outDir}/report.md`, renderReport(meta, ranked, refuted));
-    writeFileSync(`${outDir}/findings.json`, JSON.stringify({ meta, findings: findingRecords(meta, ranked, refuted) }, null, 1));
-    process.stdout.write(renderDigest(meta, ranked, refuted));
+    process.stdout.write(renderRun(bucket, refutations, meta, outDir));
     return;
   }
-  process.stderr.write('usage: review-synth.mjs pool <claude.json> <codex.json> <outDir>\n'
+  process.stderr.write('usage: review-synth.mjs pool <claude.json> <codex.json> <outDir> [prior.json]\n'
     + '       review-synth.mjs bucket <pool.json> <pool-key.json> <marks-claude|-> <marks-codex|->\n'
     + '       review-synth.mjs render <bucket.json> <refute.json|-> <outDir> <meta.json>\n');
   process.exit(2);
