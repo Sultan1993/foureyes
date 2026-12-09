@@ -56,9 +56,10 @@ input or state is one this repository's real callers, stored data or production
 traffic can produce, and the failure scenario names that caller, endpoint, job
 or data shape; (b) it fails on its own, without assuming a second independent
 fault (another bug, a broken dependency, corrupted data, an operator mistake, or
-a race nothing in the code makes likely). A scenario that cannot be tied to a
-real caller or real data is Minor at most. Missing handling for an error path
-the current callers cannot reach is not a finding. Style, naming and "could be
+a race nothing in the code makes likely). A failure no real caller or real data
+can trigger, or one that needs such a second fault, is not a finding at any
+severity: leave it out, never report it as Minor. Missing handling for an error
+path the current callers cannot reach is not a finding either. Style, naming and "could be
 more defensive" points are never Important.
 
 ## Output — STRICT JSON ONLY (one object, no markdown fence, no prose)
