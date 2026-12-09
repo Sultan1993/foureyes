@@ -1,10 +1,15 @@
 ---
 name: foureyes-review
 description: >
-  Cross-model adversarial code review: Claude and Codex/Sol independently review
+  Cross-model adversarial code review: Claude and Codex/Astra independently review
   a diff (local branch or a GitHub PR), disagreements are refuted by the other
   model, and findings are ranked by severity + cross-model agreement. Advisory
   (never gates or merges). A two-model upgrade over /code-review.
+context: fork
+agent: general-purpose
+model: opus
+effort: medium
+background: false
 ---
 
 # foureyes-review — cross-model code review
@@ -13,8 +18,16 @@ You are the COORDINATOR. Orchestrate a two-model review with your own tools:
 Claude via the `Agent` tool, Codex via `Bash(codex-critic.sh)`, synthesis via the
 node lib. Do NOT use the Workflow tool (its sandbox can't run Codex).
 
+This skill runs in its own subagent (`context: fork`) on Opus at `medium`, so the
+coordinator is the same model whoever starts it, and it judges nothing the scripts
+and the two reviewers do not already decide. `background: false` keeps the full
+tool set, which the `Agent` dispatches below need. A subagent cannot ask the user
+anything and does not see the conversation: everything it needs comes from the
+arguments, the repo and the PR, and every step that used to ask now stops or
+proceeds on the flags the user passed.
+
 ## Announce
-"Using foureyes-review for a two-model (Claude + Codex/Sol) code review."
+"Using foureyes-review for a two-model (Claude + Codex/Astra) code review."
 
 ## Inputs
 - No arg → review the current branch vs its base.
@@ -24,22 +37,28 @@ node lib. Do NOT use the Workflow tool (its sandbox can't run Codex).
   over-engineering).
 - Model flags (independent per side):
   - `--claude-model <fable|opus|sonnet|haiku>` — model for the Claude reviewer/refuter
-    (default: **fable**; pass `sonnet` for a cheaper review). Pass it as the
-    `Agent` tool's `model` on every review/refute dispatch.
+    (default: **fable**, at `medium` effort pinned in both agent files). Pass it
+    as the `Agent` tool's `model` on every review/refute dispatch.
   - `--codex-model <id>` — model for the Codex reviewer/refuter (default
-    `gpt-6.2-sol`). Export as `CODEX_CRITIC_MODEL=<id>` before each
-    `codex-critic.sh` call.
-  Example — Sonnet on Claude's side, Sol on Codex's: `--claude-model sonnet`;
-  default is Fable + Sol
-  (leave `--codex-model` at its default).
+    **`gpt-6.2-astra`**, at `medium` effort). Every `codex-critic.sh` call
+    carries both inline: `CODEX_CRITIC_MODEL=<id> CODEX_CRITIC_EFFORT=medium`.
+  Default is Fable medium + Astra medium. This review overrides the wrapper's
+  default (`gpt-6.2-sol` at `high`), which the other skills keep: measured on four
+  past bug reviews (2026-12-09), Astra medium caught 9 of 18 known bugs against
+  Sol high's 6, with no false alarms, in 40% of the time, at about 1.2× the API
+  price; Fable medium + Astra medium together caught 13, Fable high + Sol high 14.
 
 ## Step 0 — Resolve plugin paths
 ```bash
 ROOT=$(ls -d ~/.claude/plugins/cache/*/foureyes/*/ 2>/dev/null | sort -V | tail -1)
 WRAP="$ROOT/scripts/codex-critic.sh"
 SYNTH="$ROOT/skills/foureyes-review/lib/review-synth.mjs"
-export CODEX_CRITIC_EFFORT=high   # pin effort; don't rely on the wrapper default
+CODEX_MODEL=<--codex-model or gpt-6.2-astra>   # paste as a literal into every call below
 ```
+Shell state does not survive between Bash calls, so an `export` here would be
+gone by Step 3 and the wrapper would silently run its own default (Sol at
+`high`). Put `CODEX_CRITIC_MODEL=<model> CODEX_CRITIC_EFFORT=medium` inline on
+every `"$WRAP"` call instead, as Steps 3 and 5 show.
 An empty `ROOT` is a broken install: STOP and say the plugin path did not resolve.
 
 **Every `"$WRAP"` call passes the Bash tool's `timeout: 600000`** (10 min, the
@@ -92,7 +111,7 @@ run should not show up in the diff of the thing being reviewed. Inside the git
 dir it is untracked by construction. (`foureyes-build` does the same, for the
 same reason.)
 If `git -C "$WT" diff --quiet "$BASE".."$HEAD"` → tell the user "nothing to review" and STOP.
-If BASE is empty / HEAD detached with no base → STOP and ask for `--base`.
+If BASE is empty / HEAD detached with no base → STOP and say that a `--base <ref>` is needed.
 
 ## Step 2 — Gather context (optional)
 - Local: newest of `docs/foureyes/specs/*.md`. Read it (cap ~4KB).
@@ -110,18 +129,43 @@ CONTEXT:
 <context or "(none)">
 ```
 Run BOTH concurrently (issue the Bash and Agent calls in ONE message):
-- Codex: `cd "$WT" && printf '%s' "$INPUT" | ${CODEX_MODEL:+CODEX_CRITIC_MODEL="$CODEX_MODEL"} "$WRAP" review > "$RUN/codex.out" 2>"$RUN/codex.err"` (set `CODEX_MODEL` from `--codex-model` if given; else omit → wrapper default gpt-6.2-sol).
+- Codex: `cd "$WT" && printf '%s' "$INPUT" | CODEX_CRITIC_MODEL=<codex model> CODEX_CRITIC_EFFORT=medium "$WRAP" review > "$RUN/codex.out" 2>"$RUN/codex.err"` (`<codex model>` = `--codex-model` if given, else `gpt-6.2-astra`; never omit it, or the wrapper falls back to Sol at `high`).
 - Claude: `Agent` tool, `subagent_type: foureyes-review-critic`, `prompt` = the INPUT block, and `model: <--claude-model or fable>` — ALWAYS pass the model parameter explicitly (never rely on agent frontmatter resolution). (Its system prompt is the reviewer; the INPUT is the assignment.)
 Parse each result to `{verdict, summary, findings}`:
 - Extract the first `{`…`}` JSON object (strip any stray prose/fence) and `JSON.parse`.
 - If Codex output is not valid JSON (e.g. `VERDICT: NEEDS-HUMAN`) → Codex is DOWN: set `codex = {findings: []}` and `note = "single-model, unverified (Codex unavailable)"`. Do the same defensively for Claude.
-Write `$RUN/claude.json` and `$RUN/codex.json` (each `{findings:[...]}`), and `$RUN/meta.json` = `{target, base, head, claudeModel:<--claude-model or "fable">, codexModel:<--codex-model or "gpt-6.2-sol">, note}` (so the report header names the models actually used).
+Write `$RUN/claude.json` and `$RUN/codex.json` (each `{findings:[...]}`), and `$RUN/meta.json` = `{target, base, head, claudeModel:<--claude-model or "fable">, codexModel:<--codex-model or "gpt-6.2-astra">, note}` (so the report header names the models actually used).
 
-## Step 4 — Bucket
+## Step 4 — Both models mark duplicates, a script combines the marks
+Which findings are the same defect is a judgment, so neither you nor one model
+makes it. Pool both lists into one anonymous file (no reviewer named, ordered by
+content):
 ```bash
-node "$SYNTH" bucket "$RUN/claude.json" "$RUN/codex.json" > "$RUN/bucket.json"
+node "$SYNTH" pool "$RUN/claude.json" "$RUN/codex.json" "$RUN"   # writes pool.json + pool-key.json
 ```
-Read `bucket.json` → `{agreed, single}`. If `single` is empty, `refutations = {}` (skip Step 5).
+If either side returned no findings, nothing can be agreed: write `{"groups":[]}`
+to both marks files and skip to the `bucket` command. Otherwise run BOTH markers in
+ONE message, with the same input:
+```
+WORKTREE: <WT>
+BASE_SHA: <BASE>
+HEAD_SHA: <HEAD>
+POOL_FILE: <RUN>/pool.json
+```
+- Claude: `Agent` tool, `subagent_type: foureyes-dedupe-critic`, `prompt` = that
+  input, `model: <--claude-model or fable>`. Write its reply to `$RUN/marks-claude.json`.
+- Codex: `cd "$WT" && printf '%s' "$DEDUPE_INPUT" | CODEX_CRITIC_MODEL=<codex model> CODEX_CRITIC_EFFORT=medium "$WRAP" dedupe > "$RUN/marks-codex.json"`.
+
+Never read `pool-key.json` before both marks are written, and never edit a marks
+file. A marker that fails after three attempts gets no file (`-`): the script then
+merges nothing, which costs extra refute calls but can never hide a defect.
+```bash
+node "$SYNTH" bucket "$RUN/pool.json" "$RUN/pool-key.json" "$RUN/marks-claude.json" "$RUN/marks-codex.json" > "$RUN/bucket.json"
+```
+Two findings merge only when BOTH markers grouped them. A merged group raised by
+both models is **agreed** and counts at the LOWER of the two models' severities;
+everything else is a **single**. Read `bucket.json` → `{agreed, single}`. If
+`single` is empty, `refutations = {}` (skip Step 5).
 
 ## Step 5 — Cross-refute singles (parallel)
 For each single finding, the OTHER model refutes. Build a refute input per finding:
@@ -131,22 +175,26 @@ BASE_SHA: <BASE>
 HEAD_SHA: <HEAD>
 FINDING: <the finding JSON>
 ```
-- `raisedBy == ["claude"]` → Codex refutes: `cd "$WT" && printf '%s' "$REFUTE_INPUT" | ${CODEX_MODEL:+CODEX_CRITIC_MODEL="$CODEX_MODEL"} "$WRAP" refute`
+- `raisedBy == ["claude"]` → Codex refutes: `cd "$WT" && printf '%s' "$REFUTE_INPUT" | CODEX_CRITIC_MODEL=<codex model> CODEX_CRITIC_EFFORT=medium "$WRAP" refute`
 - `raisedBy == ["codex"]` → Claude refutes: `Agent` tool, `subagent_type: foureyes-refute-critic`, `prompt` = REFUTE_INPUT, and `model: <--claude-model or fable>` — always explicit.
 
 (Use the SAME `--claude-model` / `--codex-model` choices as Step 3 so each side is consistent between review and refute.)
-Run them in parallel (batch the calls). Parse each → `{refuted, reason}`.
-- If a refuter call still errors or is unparseable after the retry rule's three attempts → treat as NOT refuted (keep the finding; conservative on infra failure), and note it.
-Write `$RUN/refutations.json` = `{ "<id>": {refuted, reason}, ... }`.
+Run them in parallel (batch the calls). Parse each → `{refuted, reason, severity}`.
+The refuter rates severity itself; a surviving single counts at the LOWER of its
+author's rating and the refuter's, so one model's inflated severity never tops
+the report unchecked.
+- If a refuter call still errors or is unparseable after the retry rule's three attempts → treat as NOT refuted (keep the finding at its author's severity; conservative on infra failure), and note it.
+Write `$RUN/refutations.json` = `{ "<id>": {refuted, reason, severity}, ... }`.
 
 ## Step 6 — Synthesize + deliver
 ```bash
 node "$SYNTH" render "$RUN/bucket.json" "$RUN/refutations.json" "$RUN" "$RUN/meta.json"
 ```
-This writes `$RUN/report.md` and prints the digest. Show the user the digest and the `report.md` path.
+This writes `$RUN/report.md` and prints the digest. Return the digest and the `report.md` path as your final message: that message is all the user sees.
 
 ## Step 7 — PR comments (only `--post`, PR mode)
-CONFIRM with the user first (posting to a PR is outward-facing). On yes:
+Posting is outward-facing, and this subagent cannot ask: the user typing `--post`
+is the go-ahead. Without `--post`, post nothing, whatever the findings. With it:
 - For each surviving Critical/Important with a real `file`+`line`, post an inline comment via `gh api` (PR review comments), body = severity + title + why + fix + "(raised by <tag>)".
 - Post one summary comment via `gh pr comment N` with the counts + top findings.
 Then clean up: `git worktree remove --force "$WT" && git branch -D slr-pr-N`.

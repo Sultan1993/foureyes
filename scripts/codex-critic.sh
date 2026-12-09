@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # codex-critic.sh — run a foureyes critic on OpenAI Codex instead of a Claude subagent.
 #
-# Usage:  codex-critic.sh <approach|spec|plan|code|review|refute>   (crafted inputs piped on stdin)
+# Usage:  codex-critic.sh <approach|spec|plan|code|review|refute|dedupe>   (crafted inputs piped on stdin)
 #
 # `approach` is a PROPOSER, not a critic: it gets only the brief + repo and
 # returns candidate approaches, concurrently with a Claude drafter that cannot
@@ -22,7 +22,7 @@
 # critic -> revise(FINAL). The drafter always gets the last word.
 set -euo pipefail
 
-critic="${1:?usage: codex-critic.sh <approach|spec|plan|code|review|refute>}"
+critic="${1:?usage: codex-critic.sh <approach|spec|plan|code|review|refute|dedupe>}"
 
 seam=""; case "$critic" in spec|plan|code) seam=1 ;; esac
 

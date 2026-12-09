@@ -4,54 +4,67 @@ import { writeFileSync, readFileSync, mkdirSync } from 'node:fs';
 
 export const SEVERITY_RANK = { Critical: 0, Important: 1, Minor: 2 };
 export const DIMENSIONS = ['correctness', 'security', 'performance', 'tests', 'api-design', 'over-engineering'];
-const PROX = 15; // lines within which same-file+dimension findings may be "the same"
+const lowerOf = (a, b) => ((SEVERITY_RANK[a] ?? 3) >= (SEVERITY_RANK[b] ?? 3) ? a : b);
+const higherOf = (a, b) => (lowerOf(a, b) === a ? b : a);
 
-// salient (>3-char) words of a title, normalized
-function titleWords(t) {
-  return new Set(String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
-    .split(' ').filter((w) => w.length > 3));
+// One anonymous pool for the duplicate markers: no reviewer named, ordered by
+// content (title, then place) so neither the order nor the ids reveal authorship.
+export function poolFindings(claude = [], codex = []) {
+  const all = [...claude.map((f) => [f, 'claude']), ...codex.map((f) => [f, 'codex'])];
+  all.sort(([a], [b]) => String(a.title).localeCompare(String(b.title))
+    || String(a.file).localeCompare(String(b.file)) || (a.line || 0) - (b.line || 0));
+  const pool = [];
+  const key = {};
+  all.forEach(([f, by], i) => {
+    const id = `F${i + 1}`;
+    const { raisedBy, agreed, ...rest } = f;
+    pool.push({ id, ...rest });
+    key[id] = by;
+  });
+  return { pool, key };
 }
 
-// two findings describe the SAME defect: majority of the shorter title's salient words overlap
-function sameDefect(a, b) {
-  const A = titleWords(a.title);
-  const B = titleWords(b.title);
-  if (!A.size || !B.size) return false;
-  let inter = 0;
-  for (const w of A) if (B.has(w)) inter += 1;
-  return inter / Math.min(A.size, B.size) >= 0.5;
-}
-
-function matches(a, b) {
-  if (a.file !== b.file || a.dimension !== b.dimension) return false;
-  // Semantic identity is required — location proximity alone is NOT enough, or two
-  // distinct defects at nearby lines would falsely merge and one would be dropped.
-  if (!sameDefect(a, b)) return false;
-  if (!a.line || !b.line) return true; // line unknown on a side -> title overlap carries it
-  return Math.abs(a.line - b.line) <= PROX;
-}
-
-function moreSevere(a, b) {
-  return (SEVERITY_RANK[a.severity] ?? 3) <= (SEVERITY_RANK[b.severity] ?? 3) ? a : b;
-}
-
-export function bucketFindings(claude = [], codex = []) {
-  const pool = codex.map((f) => ({ ...f }));
-  const used = new Set();
-  const agreed = [];
-  const single = [];
-  for (const c of claude) {
-    const idx = pool.findIndex((p, i) => !used.has(i) && matches(c, p));
-    if (idx >= 0) {
-      used.add(idx);
-      agreed.push({ ...moreSevere(c, pool[idx]), raisedBy: ['claude', 'codex'], agreed: true });
-    } else {
-      single.push({ ...c, raisedBy: ['claude'], agreed: false });
+// Two findings are the same defect only when BOTH markers put them in one group.
+// A missing or failed marker contributes no pairs, so nothing merges on one model's word.
+function pairs(marks) {
+  const out = new Set();
+  for (const g of (marks && marks.groups) || []) {
+    for (let i = 0; i < g.length; i += 1) for (let j = i + 1; j < g.length; j += 1) {
+      out.add([g[i], g[j]].sort().join('|'));
     }
   }
-  pool.forEach((p, i) => {
-    if (!used.has(i)) single.push({ ...p, raisedBy: ['codex'], agreed: false });
-  });
+  return out;
+}
+
+export function bucketFindings(pool = [], key = {}, marksA = null, marksB = null) {
+  const parent = Object.fromEntries(pool.map((f) => [f.id, f.id]));
+  const find = (x) => (parent[x] === x ? x : (parent[x] = find(parent[x])));
+  const b = pairs(marksB);
+  for (const p of pairs(marksA)) {
+    const [x, y] = p.split('|');
+    if (b.has(p) && x in parent && y in parent) parent[find(x)] = find(y);
+  }
+  const groups = new Map();
+  for (const f of pool) {
+    const r = find(f.id);
+    if (!groups.has(r)) groups.set(r, []);
+    groups.get(r).push(f);
+  }
+  const agreed = [];
+  const single = [];
+  for (const members of groups.values()) {
+    const sev = {};
+    for (const f of members) sev[key[f.id]] = sev[key[f.id]] ? higherOf(sev[key[f.id]], f.severity) : f.severity;
+    const models = Object.keys(sev).sort();
+    if (models.length === 2) {
+      // Both models raised it: it counts only as severe as BOTH rate it.
+      const severity = lowerOf(sev.claude, sev.codex);
+      agreed.push({ ...members[0], severity, severities: sev, raisedBy: ['claude', 'codex'], agreed: true });
+    } else {
+      const rep = members.reduce((m, f) => (higherOf(m.severity, f.severity) === f.severity ? f : m));
+      single.push({ ...rep, raisedBy: models, agreed: false });
+    }
+  }
   single.forEach((s, i) => { s.id = `s${i}`; });
   return { agreed, single };
 }
@@ -66,7 +79,14 @@ export function rankFindings(findings) {
 }
 
 export function applyRefutations(bucket, refutations = {}) {
-  const survivors = bucket.single.filter((s) => !(refutations[s.id] && refutations[s.id].refuted));
+  const survivors = bucket.single
+    .filter((s) => !(refutations[s.id] && refutations[s.id].refuted))
+    .map((s) => {
+      const theirs = refutations[s.id] && refutations[s.id].severity;
+      if (!(theirs in SEVERITY_RANK)) return s; // no rating (or a failed refuter): the author's stands
+      const other = s.raisedBy[0] === 'claude' ? 'codex' : 'claude';
+      return { ...s, severity: lowerOf(s.severity, theirs), severities: { [s.raisedBy[0]]: s.severity, [other]: theirs } };
+    });
   return rankFindings([...bucket.agreed, ...survivors]);
 }
 
@@ -81,7 +101,7 @@ export function renderReport(meta, ranked) {
   const out = [];
   out.push(`# foureyes-review — ${meta.target || 'diff'}`, '');
   out.push(`- Base \`${meta.base || '?'}\` → Head \`${meta.head || '?'}\``);
-  out.push(`- Reviewers: Claude (${meta.claudeModel || 'fable'}) + Codex (${meta.codexModel || 'gpt-6.2-sol'})`);
+  out.push(`- Reviewers: Claude (${meta.claudeModel || 'fable'}) + Codex (${meta.codexModel || 'gpt-6.2-astra'})`);
   if (meta.note) out.push(`- Note: ${meta.note}`);
   out.push(`- Findings: ${c.Critical} Critical, ${c.Important} Important, ${c.Minor} Minor`, '');
   if (!ranked.length) { out.push('_No surviving findings._'); return `${out.join('\n')}\n`; }
@@ -89,6 +109,9 @@ export function renderReport(meta, ranked) {
     const tag = f.raisedBy.length === 2 ? 'both models' : f.raisedBy[0];
     out.push(`## [${f.severity}] ${f.title}`, '');
     out.push(`- **Where:** \`${f.file}${f.line ? `:${f.line}` : ''}\` · ${f.dimension} · raised by **${tag}**`);
+    if (f.severities && f.severities.claude !== f.severities.codex) {
+      out.push(`- **Severity:** Claude ${f.severities.claude} · Codex ${f.severities.codex} (the lower counts)`);
+    }
     out.push(`- **Why:** ${f.why}`);
     if (f.failure_scenario) out.push(`- **Failure:** ${f.failure_scenario}`);
     if (f.fix) out.push(`- **Fix:** ${f.fix}`);
@@ -110,11 +133,23 @@ export function renderDigest(meta, ranked) {
 function main(argv) {
   const readJson = (p) => JSON.parse(readFileSync(p, 'utf8'));
   const [cmd, ...rest] = argv;
+  // A marker's raw reply may carry stray prose; a missing or unparseable one merges nothing.
+  const readMarks = (p) => {
+    if (!p || p === '-') return null;
+    try { return JSON.parse(readFileSync(p, 'utf8').match(/\{[\s\S]*\}/)[0]); } catch { return null; }
+  };
+  if (cmd === 'pool') {
+    const [claudePath, codexPath, outDir] = rest;
+    const { pool, key } = poolFindings(readJson(claudePath).findings || [], readJson(codexPath).findings || []);
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(`${outDir}/pool.json`, JSON.stringify(pool, null, 1));
+    writeFileSync(`${outDir}/pool-key.json`, JSON.stringify(key));
+    process.stdout.write(`${pool.length} findings pooled\n`);
+    return;
+  }
   if (cmd === 'bucket') {
-    const [claudePath, codexPath] = rest;
-    const claude = (readJson(claudePath).findings) || [];
-    const codex = (readJson(codexPath).findings) || [];
-    process.stdout.write(JSON.stringify(bucketFindings(claude, codex)));
+    const [poolPath, keyPath, marksA, marksB] = rest;
+    process.stdout.write(JSON.stringify(bucketFindings(readJson(poolPath), readJson(keyPath), readMarks(marksA), readMarks(marksB))));
     return;
   }
   if (cmd === 'render') {
@@ -128,7 +163,8 @@ function main(argv) {
     process.stdout.write(renderDigest(meta, ranked));
     return;
   }
-  process.stderr.write('usage: review-synth.mjs bucket <claude.json> <codex.json>\n'
+  process.stderr.write('usage: review-synth.mjs pool <claude.json> <codex.json> <outDir>\n'
+    + '       review-synth.mjs bucket <pool.json> <pool-key.json> <marks-claude|-> <marks-codex|->\n'
     + '       review-synth.mjs render <bucket.json> <refute.json|-> <outDir> <meta.json>\n');
   process.exit(2);
 }

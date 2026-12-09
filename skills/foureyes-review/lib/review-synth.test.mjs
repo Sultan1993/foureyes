@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  bucketFindings, rankFindings, applyRefutations, renderReport,
+  poolFindings, bucketFindings, rankFindings, applyRefutations, renderReport,
 } from './review-synth.mjs';
 
 const mk = (o = {}) => ({
@@ -9,54 +9,73 @@ const mk = (o = {}) => ({
   title: 'null deref crash', why: 'w', failure_scenario: 'f', fix: 'x', ...o,
 });
 
-test('same defect, same file+dimension+near line -> agreed', () => {
-  const { agreed, single } = bucketFindings([mk({ line: 10 })], [mk({ line: 12 })]);
+// claude and codex findings -> the anonymous pool, then bucket with both markers' groups
+const run = (claude, codex, marksA, marksB) => {
+  const { pool, key } = poolFindings(claude, codex);
+  return { pool, key, ...bucketFindings(pool, key, marksA, marksB) };
+};
+const idOf = (pool, title) => pool.find((f) => f.title === title).id;
+
+test('pool names no reviewer and orders by content, not by author', () => {
+  const { pool, key } = poolFindings([mk({ title: 'zeta' })], [mk({ title: 'alpha' })]);
+  assert.deepEqual(pool.map((f) => f.title), ['alpha', 'zeta']);
+  assert.ok(pool.every((f) => !('raisedBy' in f)));
+  assert.deepEqual(key, { F1: 'codex', F2: 'claude' });
+});
+
+test('both markers group them -> agreed', () => {
+  const c = mk({ title: 'null deref crash' });
+  const x = mk({ title: 'missing nil check', dimension: 'tests', line: 40 });
+  const { pool } = poolFindings([c], [x]);
+  const g = { groups: [[idOf(pool, 'null deref crash'), idOf(pool, 'missing nil check')]] };
+  const { agreed, single } = run([c], [x], g, g);
   assert.equal(agreed.length, 1);
   assert.equal(single.length, 0);
   assert.deepEqual(agreed[0].raisedBy, ['claude', 'codex']);
 });
 
-test('different dimension -> both single', () => {
-  const { agreed, single } = bucketFindings([mk({ dimension: 'security' })], [mk({ dimension: 'tests' })]);
-  assert.equal(agreed.length, 0);
-  assert.equal(single.length, 2);
+test('only one marker groups them -> both stay single', () => {
+  const c = mk({ title: 'a' });
+  const x = mk({ title: 'b' });
+  const { pool } = poolFindings([c], [x]);
+  const g = { groups: [[idOf(pool, 'a'), idOf(pool, 'b')]] };
+  const r = run([c], [x], g, { groups: [] });
+  assert.equal(r.agreed.length, 0);
+  assert.equal(r.single.length, 2);
 });
 
-test('agreed keeps the higher severity', () => {
-  const { agreed } = bucketFindings([mk({ severity: 'Minor' })], [mk({ severity: 'Critical' })]);
-  assert.equal(agreed[0].severity, 'Critical');
+test('a failed marker merges nothing', () => {
+  const c = mk({ title: 'a' });
+  const x = mk({ title: 'b' });
+  const { pool } = poolFindings([c], [x]);
+  const g = { groups: [[idOf(pool, 'a'), idOf(pool, 'b')]] };
+  assert.equal(run([c], [x], g, null).agreed.length, 0);
+});
+
+test('agreed counts at the LOWER severity and keeps both ratings', () => {
+  const c = mk({ title: 'a', severity: 'Critical' });
+  const x = mk({ title: 'b', severity: 'Minor' });
+  const { pool } = poolFindings([c], [x]);
+  const g = { groups: [[idOf(pool, 'a'), idOf(pool, 'b')]] };
+  const { agreed } = run([c], [x], g, g);
+  assert.equal(agreed[0].severity, 'Minor');
+  assert.deepEqual(agreed[0].severities, { claude: 'Critical', codex: 'Minor' });
+});
+
+test('one model\'s own duplicates collapse into one single', () => {
+  const a = mk({ title: 'a', severity: 'Minor' });
+  const b = mk({ title: 'b', severity: 'Important' });
+  const { pool } = poolFindings([a, b], []);
+  const g = { groups: [[idOf(pool, 'a'), idOf(pool, 'b')]] };
+  const { single } = run([a, b], [], g, g);
+  assert.equal(single.length, 1);
+  assert.equal(single[0].severity, 'Important');
+  assert.deepEqual(single[0].raisedBy, ['claude']);
 });
 
 test('singles get stable ids', () => {
-  const { single } = bucketFindings([mk({ file: 'x.js' })], [mk({ file: 'y.js' })]);
+  const { single } = run([mk({ title: 'a' })], [mk({ title: 'b' })], null, null);
   assert.deepEqual(single.map((s) => s.id), ['s0', 's1']);
-});
-
-// Regression: the two-model reviewer itself flagged that location-only matching
-// merged unrelated defects and silently dropped one. Distinct titles must NOT merge.
-test('distinct defects at nearby lines -> both single (no false merge)', () => {
-  const { agreed, single } = bucketFindings(
-    [mk({ line: 10, title: 'null pointer dereference' })],
-    [mk({ line: 20, title: 'incorrect total calculation' })],
-  );
-  assert.equal(agreed.length, 0);
-  assert.equal(single.length, 2);
-});
-
-test('line unknown (0): same defect merges, different defect does not', () => {
-  const same = bucketFindings(
-    [mk({ line: 0, title: 'null deref crash' })],
-    [mk({ line: 0, title: 'null deref crash' })],
-  );
-  assert.equal(same.agreed.length, 1);
-  assert.equal(same.single.length, 0);
-
-  const diff = bucketFindings(
-    [mk({ line: 0, title: 'null deref crash' })],
-    [mk({ line: 0, title: 'wrong total sum' })],
-  );
-  assert.equal(diff.agreed.length, 0);
-  assert.equal(diff.single.length, 2);
 });
 
 test('rank: Critical first, then agreed before single at same severity', () => {
@@ -69,9 +88,12 @@ test('rank: Critical first, then agreed before single at same severity', () => {
 });
 
 test('refuted single dropped, agreed kept', () => {
-  const bucket = bucketFindings([mk({ file: 'a.js', line: 1 })], [mk({ file: 'b.js', line: 1 })]);
-  const ag = bucketFindings([mk({ file: 'c.js', line: 5 })], [mk({ file: 'c.js', line: 5 })]);
-  bucket.agreed = ag.agreed;
+  const bucket = run([mk({ title: 'a' })], [mk({ title: 'b' })], null, null);
+  const c = mk({ title: 'c' });
+  const x = mk({ title: 'd' });
+  const { pool } = poolFindings([c], [x]);
+  const g = { groups: [[idOf(pool, 'c'), idOf(pool, 'd')]] };
+  bucket.agreed = run([c], [x], g, g).agreed;
   const ranked = applyRefutations(bucket, { s0: { refuted: true, reason: 'no' } });
   const ids = ranked.map((f) => f.id).filter(Boolean);
   assert.ok(!ids.includes('s0'));
@@ -87,5 +109,20 @@ test('renderReport shows severity header, tag, and where-line', () => {
   assert.match(md, /\[Critical\] null deref crash/);
   assert.match(md, /both models/);
   assert.match(md, /a\.js:10/);
-  assert.match(md, /Codex \(gpt-6\.2-sol\)/);
+  assert.match(md, /Codex \(gpt-6\.2-astra\)/);
+});
+
+test('a surviving single counts at the lower of the author\'s and the refuter\'s rating', () => {
+  const bucket = run([mk({ title: 'a', severity: 'Critical' })], [], null, null);
+  const [f] = applyRefutations(bucket, { s0: { refuted: false, reason: 'real', severity: 'Important' } });
+  assert.equal(f.severity, 'Important');
+  assert.deepEqual(f.severities, { claude: 'Critical', codex: 'Important' });
+  assert.match(renderReport({}, [f]), /Severity:\*\* Claude Critical · Codex Important/);
+});
+
+test('a refuter with no rating leaves the author\'s severity', () => {
+  const bucket = run([mk({ title: 'a', severity: 'Critical' })], [], null, null);
+  const [f] = applyRefutations(bucket, { s0: { refuted: false, reason: 'real' } });
+  assert.equal(f.severity, 'Critical');
+  assert.equal(f.severities, undefined);
 });

@@ -308,7 +308,7 @@ for a in spec code; do
     'grep -qi "you were dispatched wrongly" "$AG/foureyes-'"$a"'-critic.md"'
 done
 # review/refute go to BOTH families on purpose and must NOT carry the guard.
-for a in review refute; do
+for a in review refute dedupe; do
   check "24c $a-critic is not falsely guarded" \
     '! grep -qi "NOT A CLAUDE SUBAGENT" "$AG/foureyes-'"$a"'-critic.md"'
 done
@@ -394,7 +394,7 @@ check "28k Sol rounds are priced by the ledger like every other seam" \
   'grep -q "## investigate · round" "$IV"'
 
 echo "--- read-only agents stay read-only ---"
-for a in approach-critic investigate-critic spec-critic code-critic task-reviewer review-critic refute-critic scout investigator; do
+for a in approach-critic investigate-critic spec-critic code-critic task-reviewer review-critic refute-critic dedupe-critic scout investigator; do
   check "9 $a has no Write/Edit tool" \
     '! grep "^tools:" "$AG/foureyes-'"$a"'.md" | grep -qE "\bWrite\b|\bEdit\b"'
 done

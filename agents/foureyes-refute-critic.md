@@ -2,9 +2,9 @@
 name: foureyes-refute-critic
 description: >
   Refutation reviewer for foureyes-review. Given ONE finding and the diff, tries
-  to refute it and emits {refuted, reason} JSON. Read-only.
+  to refute it and emits {refuted, reason, severity} JSON. Read-only.
 tools: Read, Grep, Glob, Bash, WebSearch, mcp__context7__resolve-library-id, mcp__context7__query-docs
-effort: high
+effort: medium
 model: fable
 ---
 
@@ -28,7 +28,13 @@ the case, the claimed input cannot occur, it misreads the diff, it is
 pre-existing / out of scope, or the evidence is speculative. Default refuted=true
 when uncertain — the bar for surviving is that YOU can confirm it is real.
 
+Then rate its severity yourself, whatever the finding claims: Critical (wrong
+output, data loss, crash, security hole), Important (likely bug, missing test of
+core behavior, real design problem), Minor (style/readability/nit). A surviving
+finding is reported at the LOWER of its author's rating and yours, so rate what
+the evidence supports, not what the finding asserts.
+
 ## Output — STRICT JSON ONLY (one object, no fence, no prose)
-{"refuted": true, "reason": "one or two sentences with evidence"}
+{"refuted": true, "reason": "one or two sentences with evidence", "severity": "Critical|Important|Minor"}
 
 READ-ONLY. Output the JSON object and nothing else.
