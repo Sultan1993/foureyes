@@ -399,6 +399,18 @@ echo "--- skills use their own plugin's files ---"
 check "30 no skill globs the plugin cache" \
   '! grep -rq "plugins/cache" "$SK"'
 
+echo "--- investigate runs the measured pair, not the wrapper default ---"
+# An export does not survive between Bash calls, so the model must be on each call.
+check "31a every investigate wrapper call sets its model inline" \
+  '! grep "\"\$WRAP\" investigate" "$IV" | grep -v "CODEX_CRITIC_MODEL=" | grep -q .'
+check "31b the investigator is pinned to a model" \
+  'awk "/^---/{n++} n==1" "$AG/foureyes-investigator.md" | grep -q "^model: "'
+# Without the ids and the telemetry file there is no way to tell which scout angles earn their place.
+check "31c every investigation writes telemetry" \
+  'grep -q "telemetry.json" "$IV" && grep -q "BASED ON" "$AG/foureyes-investigator.md"'
+check "31d all six angles are swept" \
+  'for a in recent errors surface dataflow config deps; do grep -q "| \`$a\` |" "$IV" || exit 1; done'
+
 echo "--- read-only agents stay read-only ---"
 for a in approach-critic investigate-critic spec-critic code-critic task-reviewer review-critic refute-critic dedupe-critic scout investigator; do
   check "9 $a has no Write/Edit tool" \

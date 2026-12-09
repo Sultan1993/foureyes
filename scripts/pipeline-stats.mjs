@@ -2,9 +2,11 @@
 // pipeline-stats.mjs — read what the pipeline already writes. No instrumentation,
 // no model calls, no network, read-only.
 //
-// Two sources, both retroactive:
+// Three sources, all retroactive:
 //   specs    — every <spec>.md.tasks.json on disk (and legacy <plan>.md.tasks.json):
 //              tier mix, wave width, sizing
+//   investigations — every <investigation>.telemetry.json: which scout angles
+//              lead to causes, and which model proposed the cause
 //   history  — ~/.claude/projects/**.jsonl: every subagent dispatch, its model
 //              parameter, and its wall clock from timestamp deltas
 //
@@ -134,6 +136,60 @@ export async function summariseHistory(root) {
   return { dispatches, byType, misroute, sessions };
 }
 
+// ------------------------------------------------------- investigations ------
+function findTelemetry(dir, depth = 0, out = []) {
+  if (depth > 6) return out;
+  let ents; try { ents = readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  for (const e of ents) {
+    if (e.name.startsWith('.') || e.name === 'node_modules') continue;
+    if (e.isDirectory()) findTelemetry(join(dir, e.name), depth + 1, out);
+    else if (e.name.endsWith('.telemetry.json') && dir.includes('foureyes/investigations')) out.push(join(dir, e.name));
+  }
+  return out;
+}
+
+// Per scout angle: how often it ran, found something, was cited by a hypothesis,
+// and fed the hypothesis the report named as the cause. The last is the one that
+// says whether an angle earns its place.
+export function summariseInvestigations(files) {
+  const angles = {}, status = {}, causeBy = {};
+  let runs = 0, ownReading = 0;
+  for (const f of files) {
+    let t; try { t = JSON.parse(readFileSync(f, 'utf8')); } catch { continue; }
+    runs += 1;
+    status[t.status] = (status[t.status] || 0) + 1;
+    for (const [a, n] of Object.entries(t.angles || {})) {
+      const x = angles[a] ||= { runs: 0, found: 0, findings: 0, cited: 0, cause: 0 };
+      x.runs += 1; x.findings += n; if (n > 0) x.found += 1;
+    }
+    const hs = t.hypotheses || [];
+    const cited = new Set(hs.flatMap((h) => h.basedOn || []));
+    for (const id of cited) { const a = id.replace(/-\d+$/, ''); if (angles[a]) angles[a].cited += 1; }
+    const cause = hs.find((h) => h.cause);
+    if (cause) {
+      causeBy[cause.by] = (causeBy[cause.by] || 0) + 1;
+      const as = new Set((cause.basedOn || []).map((id) => id.replace(/-\d+$/, '')).filter((a) => angles[a]));
+      if (!as.size) ownReading += 1;
+      for (const a of as) angles[a].cause += 1;
+    }
+  }
+  return { runs, status, causeBy, ownReading, angles };
+}
+
+function reportInvestigations(s) {
+  const st = Object.entries(s.status).map(([k, n]) => `${n} ${k}`).join(', ');
+  console.log(`\n═══ INVESTIGATIONS — ${s.runs} with telemetry (${st}) ═══\n`);
+  console.log(`${pad('angle', 12)}${lpad('runs', 6)}${lpad('found', 7)}${lpad('facts', 7)}${lpad('cited', 7)}${lpad('→cause', 8)}`);
+  for (const [a, x] of Object.entries(s.angles).sort((p, q) => q[1].cause - p[1].cause || q[1].cited - p[1].cited)) {
+    console.log(`${pad(a, 12)}${lpad(x.runs, 6)}${lpad(x.found, 7)}${lpad(x.findings, 7)}${lpad(x.cited, 7)}${lpad(x.cause, 8)}`);
+  }
+  const by = Object.entries(s.causeBy).map(([k, n]) => `${k} ${n}`).join(' · ') || '—';
+  console.log(`\ncause proposed by: ${by} · cause cited no scout finding: ${s.ownReading}`);
+  console.log('found = runs where the scout returned anything; cited = facts a proposer built a');
+  console.log('hypothesis on; →cause = runs where the concluded cause rested on that angle.');
+  console.log('An angle whose →cause stays 0 over ~20 runs only adds reading for the proposers.');
+}
+
 // ----------------------------------------------------------------- main ------
 function reportPlans(s) {
   console.log(`\n═══ SPECS (and legacy plans) — ${s.plans} plans, ${s.tasks} tasks ═══\n`);
@@ -188,6 +244,10 @@ async function main(args) {
   const files = roots.flatMap((r) => findPlans(r));
   if (files.length) reportPlans(summarisePlans(files));
   else console.log(`\nNo specs (and legacy plans) found under ${roots.join(', ')} (looked for *.md.tasks.json under foureyes/specs, superpowers/specs, foureyes/plans, superpowers/plans).`);
+
+  const tel = roots.flatMap((r) => findTelemetry(r));
+  if (tel.length) reportInvestigations(summariseInvestigations(tel));
+  else console.log(`\nNo investigation telemetry found under ${roots.join(', ')} (looked for *.telemetry.json under foureyes/investigations).`);
 
   const h = await summariseHistory(join(homedir(), '.claude/projects'));
   if (h && h.dispatches) reportHistory(h);

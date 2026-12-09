@@ -29,7 +29,7 @@ sources, and only together do they cover the pipeline:
 | | source | needs |
 |---|---|---|
 | `sol-ledger` | critique logs the seams write | runs since the ledger shipped |
-| `pipeline-stats` | specs on disk (task sections) + `~/.claude/projects` transcripts | nothing — it is all retroactive |
+| `pipeline-stats` | specs on disk (task sections), investigation telemetry (which scout angles led to causes) + `~/.claude/projects` transcripts | nothing for specs and transcripts; telemetry from investigations run since 1.5.0 |
 
 **With no arguments it reads `~/.claude/foureyes-repos`** — one path per line,
 `#` comments and `~` both fine — and falls back to the current directory if that

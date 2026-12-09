@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { summarisePlans, summariseHistory, median, classify, CODEX_ONLY } from './pipeline-stats.mjs';
+import { summarisePlans, summariseHistory, summariseInvestigations, median, classify, CODEX_ONLY } from './pipeline-stats.mjs';
 
 const fence = (o) => '```json:metadata\n' + JSON.stringify(o) + '\n```';
 const planFile = (tasks) => {
@@ -158,4 +158,25 @@ test('a doubled namespace prefix still resolves to one bucket', async () => {
 test('median returns null on empty and the middle otherwise', () => {
   assert.equal(median([]), null);
   assert.equal(median([5, 1, 3]), 3);
+});
+
+test('investigation telemetry: per-angle cited and led-to-cause counts', () => {
+  const d = mkdtempSync(join(tmpdir(), 'ps-inv-'));
+  const a = join(d, 'a.telemetry.json');
+  const b = join(d, 'b.telemetry.json');
+  writeFileSync(a, JSON.stringify({ v: 1, status: 'ESTABLISHED', angles: { recent: 2, deps: 1, config: 0 },
+    hypotheses: [
+      { by: 'sol', basedOn: ['deps-1', 'recent-2'], test: 'SURVIVES', refuted: false, cause: true },
+      { by: 'fable', basedOn: ['recent-1'], test: 'KILLED', refuted: null, cause: false },
+    ] }));
+  writeFileSync(b, JSON.stringify({ v: 1, status: 'NOT ESTABLISHED', angles: { recent: 0, deps: 0, config: 3 },
+    hypotheses: [{ by: 'both', basedOn: ['own reading'], test: 'KILLED', refuted: null, cause: false }] }));
+  const s = summariseInvestigations([a, b, join(d, 'missing.json')]);
+  assert.equal(s.runs, 2);
+  assert.deepEqual(s.status, { ESTABLISHED: 1, 'NOT ESTABLISHED': 1 });
+  assert.deepEqual(s.angles.recent, { runs: 2, found: 1, findings: 2, cited: 2, cause: 1 });
+  assert.deepEqual(s.angles.deps, { runs: 2, found: 1, findings: 1, cited: 1, cause: 1 });
+  assert.deepEqual(s.angles.config, { runs: 2, found: 1, findings: 3, cited: 0, cause: 0 });
+  assert.deepEqual(s.causeBy, { sol: 1 });
+  assert.equal(s.ownReading, 0);
 });

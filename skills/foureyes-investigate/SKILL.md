@@ -9,12 +9,31 @@ description: >
   only: it never changes code and never commits. The one thing it writes is its
   own report. Flags:
   --skip-critics (Sol never runs), --angles a,b,c.
+context: fork
+agent: general-purpose
+model: opus
+effort: medium
+background: false
 ---
 
 # foureyes-investigate — widen, guess, prove, attack, conclude
 
 You are the COORDINATOR. You gather nothing and conclude nothing on your own:
 scouts look, two models hypothesise, evidence decides.
+
+This skill runs in its own subagent (`context: fork`) on Opus at `medium`, so the
+coordinator is the same model whoever starts it. `background: false` keeps the
+full tool set, which the dispatches below need. A subagent does not see the
+conversation and cannot ask the user anything: the symptom, the repro and when
+it started come from the arguments alone. Your final message is all the user sees.
+
+**Models.** The Claude proposer and refuter is `foureyes-investigator`: pass
+`model: fable` on every dispatch (effort `medium` is pinned in its file). Sol is
+Codex on `gpt-6.2-astra` at `medium`: every `"$WRAP"` call carries
+`CODEX_CRITIC_MODEL=gpt-6.2-astra CODEX_CRITIC_EFFORT=medium` inline, because
+shell state does not survive between Bash calls and the wrapper's own default is
+`gpt-6.2-sol` at `high`. Same pair as foureyes-review, measured there on
+2026-12-09.
 
 **This command changes NO CODE.** No fixes, no edits to anything that runs, no
 commits, no branches. The only files it creates are its own report and critique
@@ -29,9 +48,8 @@ brief, which keeps the fix inside the pipeline instead of around it.
 independently and we test the cheapest disproof of each. Roughly 15-25 minutes,
 and it diagnoses without changing anything."
 
-Say the duration out loud. This is worth it for something you have already lost
-an hour to, and wasteful for something you would find yourself in five minutes.
-Let the user stop you at the announce rather than at minute twenty.
+Running as a subagent, nobody sees this until the end, so do not wait for an
+answer to it: go straight on.
 
 ## Step 0 — Preflight
 ```bash
@@ -90,8 +108,10 @@ frontmatter). Give each scout the symptom and exactly ONE angle:
 | `errors` | where failures are swallowed, retried, logged and moved past on this path |
 | `surface` | the subsystem the user actually named, read directly |
 | `dataflow` | what reads and writes the state involved, and who else touches it |
+| `config` | the flags, environment variables, build and deploy settings and defaults this path reads, and whether they differ between where it works and where it fails |
+| `deps` | the libraries, SDKs and platform versions on this path: recent bumps, their changelogs, and known issues for the version in use |
 
-Run all four even when the symptom names a subsystem. A scout that finds nothing
+Run all six even when the symptom names a subsystem. A scout that finds nothing
 returns one line saying so, and that is information: it is how you learn the
 problem is not where everyone assumed. `--angles a,b,c` overrides the set for a
 user who already knows the shape of it.
@@ -100,6 +120,12 @@ Scouts report facts with addresses and **never name a cause** — a scout arrivi
 with a theory contaminates both proposers in Step 3, and their independence is
 the only thing making two of them worth more than one.
 
+Number every scout finding `<angle>-<n>` in the order the scout listed it
+(`recent-1`, `recent-2`, `deps-1`, …) before Step 3 hands them over. The
+proposers cite those ids under `BASED ON`, and Step 6 records them, which is how
+`foureyes-ledger` later tells which angles lead to causes and which only add
+reading.
+
 ## Step 3 — Two proposers, blind and concurrent
 
 Issue BOTH in ONE message. Neither input mentions the other model.
@@ -107,10 +133,10 @@ Issue BOTH in ONE message. Neither input mentions the other model.
 ```bash
 # Sol. NOT a seam: pass no CODEX_CRITIC_ROUND and expect no GATE line.
 printf '%s\n' "PROPOSE" "SYMPTOM: <one line>" "REPRO: <command or 'none'>" \
-  "STARTED: <when, or 'unknown'>" "" "SCOUT FINDINGS:" "<all scout reports>" \
-  | "$WRAP" investigate
+  "STARTED: <when, or 'unknown'>" "" "SCOUT FINDINGS:" "<all scout reports, findings numbered>" \
+  | CODEX_CRITIC_MODEL=gpt-6.2-astra CODEX_CRITIC_EFFORT=medium "$WRAP" investigate
 ```
-…and `subagent_type: foureyes-investigator`, same content, as Assignment
+…and `subagent_type: foureyes-investigator`, `model: fable`, same content, as Assignment
 PROPOSE. Both emit the same template, so Step 4 is a copy rather than a rewrite.
 
 Say in one line that Sol is thinking and may take a few minutes; a silent
@@ -157,7 +183,8 @@ sonnet`. Independent tests go in ONE message. Act on each verdict:
 
 **Budget: at most 2 rounds of hypothesise-then-test.** If a round kills
 everything, you may take one more — pass every ruled-out finding back to both
-proposers, since eliminations are exactly what sharpens a second attempt. After
+proposers with the same two calls as Step 3, since eliminations are exactly what
+sharpens a second attempt. After
 the second round, conclude with what you have. An investigation that re-reads
 always finds one more thing to check, and the budget is the whole point.
 
@@ -169,9 +196,9 @@ against it. Batch these in ONE message.
 
 ```bash
 printf '%s\n' "REFUTE" "HYPOTHESIS: <claim>" "MECHANISM: <...>" \
-  "EVIDENCE: <what the scout observed>" | "$WRAP" investigate
+  "EVIDENCE: <what the scout observed>" | CODEX_CRITIC_MODEL=gpt-6.2-astra CODEX_CRITIC_EFFORT=medium "$WRAP" investigate
 ```
-…or `foureyes-investigator` with Assignment REFUTE. Each returns
+…or `foureyes-investigator`, `model: fable`, with Assignment REFUTE. Each returns
 `REFUTED: yes|no` and `BECAUSE:`.
 
 A refuter that errors or is unparseable counts as **not refuted** — conservative
@@ -216,6 +243,21 @@ Here `fixed` means the hypothesis was established, `rejected` means you tested i
 and it was false, `open` means untested when the budget ran out. Duration comes
 from the wrapper's own stderr line; never measure by hand.
 
-Then STOP. Print the report path and the status in one line. **Do not fix
+**Write the telemetry** to `docs/foureyes/investigations/YYYY-MM-DD-<topic>.telemetry.json`,
+next to the report. Copy, never judge: every value comes from a scout report, a
+proposer's block, a test verdict or a refuter's answer. One object:
+```json
+{"v": 1, "date": "YYYY-MM-DD", "status": "ESTABLISHED|LIKELY|NOT ESTABLISHED", "rounds": 1,
+ "angles": {"recent": 2, "errors": 0, "surface": 3, "dataflow": 1, "config": 0, "deps": 1},
+ "hypotheses": [{"claim": "<one line>", "by": "fable|sol|both", "basedOn": ["recent-2"],
+   "test": "KILLED|SURVIVES|INCONCLUSIVE|UNTESTED", "refuted": true, "cause": false}]}
+```
+`angles` holds the number of findings each scout returned, `0` for nothing found,
+and only the angles that ran. `basedOn` is the union of what the proposers cited.
+`refuted` is `null` when the hypothesis never reached Step 5. `cause` is `true`
+for the one hypothesis the report names as CAUSE, and only when STATUS is
+ESTABLISHED or LIKELY.
+
+Then STOP. Your final message is the report path and the status in one line. **Do not fix
 anything, do not offer to** — if the user wants the fix, the conclusion is the
 brief they hand to `foureyes-build`, and say so in that one line.

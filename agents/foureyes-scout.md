@@ -27,8 +27,8 @@ what they need. Never paste a whole file — quote the lines that matter.
 
 **Nothing found is a real result.** Say so in one line and stop. Do not pad, and
 do not go hunting outside your assigned angle to bring something back: your angle
-being empty is information the coordinator needs, and four scouts all wandering
-into the same interesting file is four scouts doing one scout's job.
+being empty is information the coordinator needs, and six scouts all wandering
+into the same interesting file is six scouts doing one scout's job.
 
 **Stay inside your budget.** Breadth over depth — you are dragging the pond, not
 diving it. When you find something load-bearing, note it and move on rather than

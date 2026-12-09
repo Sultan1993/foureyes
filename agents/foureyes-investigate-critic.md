@@ -8,7 +8,6 @@ description: >
   wrapper resolves prompts as foureyes-<mode>-critic.md; the role is proposer.
   Read-only.
 tools: Read, Grep, Glob, Bash, WebSearch, mcp__context7__resolve-library-id, mcp__context7__query-docs
-model: fable
 ---
 
 > **If you are a Claude subagent reading this, you were dispatched wrongly.**
@@ -83,6 +82,8 @@ MECHANISM: <how this produces the symptom, concretely — not "maybe a race", bu
 which two things race, in which order, to produce which observable>
 EVIDENCE FOR: <what you actually saw that points here — file:line, commit sha,
 log excerpt. "It seems plausible" is not evidence and does not belong here.>
+BASED ON: <the scout finding ids this rests on, e.g. `recent-2, deps-1`, or
+`own reading` when no scout finding led you here>
 DISPROOF: <the single cheapest observation that would KILL this hypothesis>
 COST: <how long that observation takes — seconds, minutes, or "needs a repro">
 RULED OUT:
