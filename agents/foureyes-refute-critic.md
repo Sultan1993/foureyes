@@ -41,6 +41,16 @@ core behavior, real design problem), Minor (style/readability/nit). A surviving
 finding is reported at the LOWER of its author's rating and yours, so rate what
 the evidence supports, not what the finding asserts.
 
+Critical and Important must also pass the **materiality bar**: (a) the failing
+input or state is one this repository's real callers, stored data or production
+traffic can produce, and the failure scenario names that caller, endpoint, job
+or data shape; (b) it fails on its own, without assuming a second independent
+fault (another bug, a broken dependency, corrupted data, an operator mistake, or
+a race nothing in the code makes likely). A scenario that cannot be tied to a
+real caller or real data is Minor at most. Missing handling for an error path
+the current callers cannot reach is not a finding. Style, naming and "could be
+more defensive" points are never Important.
+
 ## Output — STRICT JSON ONLY (one object, no fence, no prose)
 {"refuted": false, "confirmed": true, "reason": "one or two sentences with evidence", "fact": "file:line or command output — required when refuted is true", "severity": "Critical|Important|Minor"}
 
