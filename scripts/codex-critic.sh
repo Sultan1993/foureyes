@@ -89,17 +89,20 @@ exact format specified above — no preamble, no text after it."
 # Read-only sandbox: Codex may read the repo/spec/plan/diff but never edit.
 # Empty MODEL -> omit -m so Codex uses the account default.
 # NOTE: --search is a TOP-LEVEL codex flag, so it goes BEFORE `exec`.
+# The prompt goes over stdin (trailing `-`), never argv: argv has a size limit.
+# review/refute/dedupe also treat the working directory as an untrusted project
+# (no project .codex config, hooks or rules) and never ask for approval.
+args=(exec -s read-only -c model_reasoning_effort="$EFFORT")
+[ -n "$MODEL" ] && args+=(-m "$MODEL")
+[ -z "$seam" ] && args+=(-c "projects={\"$(pwd)\"={trust_level=\"untrusted\"}}" -c approval_policy="never")
+args+=(-)
 #
-# review/refute: BYTE-PERFECT pass-through via exec — no capture, no GATE line
-# (command substitution would strip trailing newlines, and foureyes-review
+# review/refute/dedupe: BYTE-PERFECT pass-through via exec — no capture, no GATE
+# line (command substitution would strip trailing newlines, and foureyes-review
 # consumes this output verbatim). Seam modes capture instead, so they can append
 # the gate directive after printing the verdict.
 if [ -z "$seam" ]; then
-  if [ -n "$MODEL" ]; then
-    exec codex $SEARCH exec -s read-only -c model_reasoning_effort="$EFFORT" -m "$MODEL" "$prompt"
-  else
-    exec codex $SEARCH exec -s read-only -c model_reasoning_effort="$EFFORT" "$prompt"
-  fi
+  exec codex $SEARCH "${args[@]}" < <(printf '%s' "$prompt")
 fi
 
 # Time the call HERE, not at the call sites: a seam's value is only a decision
@@ -107,11 +110,7 @@ fi
 # Only seam modes are timed — review/refute `exec` above, replacing this shell,
 # and their accounting lives in foureyes-review's own run artifacts.
 _t0=$(date +%s)
-if [ -n "$MODEL" ]; then
-  out="$(codex $SEARCH exec -s read-only -c model_reasoning_effort="$EFFORT" -m "$MODEL" "$prompt")"
-else
-  out="$(codex $SEARCH exec -s read-only -c model_reasoning_effort="$EFFORT" "$prompt")"
-fi
+out="$(printf '%s' "$prompt" | codex $SEARCH "${args[@]}")"
 _secs=$(( $(date +%s) - _t0 ))
 printf '%s\n' "$out"
 # Deliberately avoids the word "round": stderr is grepped, and a second line

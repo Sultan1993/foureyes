@@ -164,6 +164,23 @@ run review
 check "9d non-seam is high too"               'grep -qx "model_reasoning_effort=high" args.txt'
 check "9e non-seam model is gpt-6.2-sol"      'grep -qx "gpt-6.2-sol" args.txt'
 
+echo "--- prompt over stdin, review modes untrusted ---"
+V "${CLEAN[@]}"
+BIG="$WS/big.txt"; { echo BIGSTART; seq -f 'line %g padding padding padding' 1 60000; echo BIGEND; } > "$BIG"
+rm -f "$WS/stdin.txt"
+CODEX_STUB_STDIN="$WS/stdin.txt" CODEX_STUB_ARGS="$WS/args.txt" bash "$SCRIPT" review < "$BIG" >/dev/null 2>&1
+check "13a 2 MB prompt reaches codex stdin intact" '[ "$(wc -c < big.txt)" -ge 2000000 ] && sed -n "/^BIGSTART\$/,/^BIGEND\$/p" stdin.txt | cmp -s - big.txt && [ "$(wc -c < args.txt)" -lt 2000 ]'
+for m in spec review refute dedupe approach; do
+  run "$m"
+  check "13b $m argv ends with - and has no prompt" '[ "$(tail -n1 args.txt)" = "-" ] && ! grep -q "assignment" args.txt'
+done
+for m in review refute dedupe; do
+  run "$m"
+  check "13c $m isolates the worktree" 'grep -qxF "projects={\"$WS\"={trust_level=\"untrusted\"}}" args.txt && grep -qxF "approval_policy=never" args.txt'
+done
+run spec
+check "13d seam mode carries no isolation"    '! grep -q "trust_level" args.txt && ! grep -q "approval_policy" args.txt'
+
 echo
 echo "codex-critic.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
