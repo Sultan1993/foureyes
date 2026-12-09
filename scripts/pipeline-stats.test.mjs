@@ -249,3 +249,12 @@ test('reviewRecords: flagged lines changed afterwards count as acted on', () => 
   assert.equal(recs.find((r) => r.title === 'left alone').actedOn, false);
   assert.deepEqual(summariseReviews(recs).kinds.refuted, { n: 1, acted: 1, not: 0, unknown: 0 });
 });
+
+test('prior records are reported as their own kind', () => {
+  const s = summariseReviews([
+    { repo: 'r', run: 'a', kind: 'refuted', actedOn: null },
+    { repo: 'r', run: 'b', kind: 'prior', actedOn: false },
+  ]);
+  assert.deepEqual(s.kinds.prior, { n: 1, acted: 0, not: 1, unknown: 0 });
+  assert.equal(s.kinds.refuted.n, 1);
+});

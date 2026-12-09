@@ -261,7 +261,7 @@ export function summariseReviews(records) {
 function reportReviews(s) {
   console.log(`\n═══ REVIEWS — ${s.runs} runs, ${s.findings} findings ═══\n`);
   console.log(`${pad('kind', 12)}${lpad('n', 6)}${lpad('acted', 7)}${lpad('not', 6)}${lpad('early', 7)}`);
-  for (const k of ['agreed', 'confirmed', 'unsure', 'failed', 'refuted']) {
+  for (const k of ['agreed', 'confirmed', 'unsure', 'failed', 'refuted', 'prior']) {
     const x = s.kinds[k]; if (!x) continue;
     console.log(`${pad(k, 12)}${lpad(x.n, 6)}${lpad(x.acted, 7)}${lpad(x.not, 6)}${lpad(x.unknown, 7)}`);
   }
