@@ -148,37 +148,51 @@ function findTelemetry(dir, depth = 0, out = []) {
   return out;
 }
 
-// Per scout angle: how often it ran, found something, was cited by a hypothesis,
-// and fed the hypothesis the report named as the cause. The last is the one that
-// says whether an angle earns its place.
+// Scouts run only in round 2, so the questions are: how often does round 2 run,
+// does it ever find the cause, which angles fed it, and do appeals ever overturn
+// a kill. Per angle: runs, found something, cited by a hypothesis, fed the cause.
 export function summariseInvestigations(files) {
-  const angles = {}, status = {}, causeBy = {};
-  let runs = 0, ownReading = 0;
+  const angles = {}, status = {}, causeBy = {}, causeRound = {};
+  const appeals = { kills: 0, disputed: 0, overturned: 0, overturnedCause: 0 };
+  let runs = 0, ownReading = 0, round2 = 0;
   for (const f of files) {
     let t; try { t = JSON.parse(readFileSync(f, 'utf8')); } catch { continue; }
     runs += 1;
     status[t.status] = (status[t.status] || 0) + 1;
+    if ((t.rounds || 1) > 1) round2 += 1;
     for (const [a, n] of Object.entries(t.angles || {})) {
       const x = angles[a] ||= { runs: 0, found: 0, findings: 0, cited: 0, cause: 0 };
       x.runs += 1; x.findings += n; if (n > 0) x.found += 1;
     }
     const hs = t.hypotheses || [];
+    for (const h of hs) {
+      if (!h.appeal) continue;
+      appeals.kills += 1;
+      if (h.appeal !== 'accepted') appeals.disputed += 1;
+      if (h.appeal === 'overturned') { appeals.overturned += 1; if (h.cause) appeals.overturnedCause += 1; }
+    }
     const cited = new Set(hs.flatMap((h) => h.basedOn || []));
     for (const id of cited) { const a = id.replace(/-\d+$/, ''); if (angles[a]) angles[a].cited += 1; }
     const cause = hs.find((h) => h.cause);
     if (cause) {
       causeBy[cause.by] = (causeBy[cause.by] || 0) + 1;
+      causeRound[cause.round || 1] = (causeRound[cause.round || 1] || 0) + 1;
       const as = new Set((cause.basedOn || []).map((id) => id.replace(/-\d+$/, '')).filter((a) => angles[a]));
       if (!as.size) ownReading += 1;
       for (const a of as) angles[a].cause += 1;
     }
   }
-  return { runs, status, causeBy, ownReading, angles };
+  return { runs, status, causeBy, causeRound, round2, appeals, ownReading, angles };
 }
 
 function reportInvestigations(s) {
   const st = Object.entries(s.status).map(([k, n]) => `${n} ${k}`).join(', ');
   console.log(`\n═══ INVESTIGATIONS — ${s.runs} with telemetry (${st}) ═══\n`);
+  const rd = Object.entries(s.causeRound).map(([k, n]) => `round ${k}: ${n}`).join(' · ') || '—';
+  console.log(`needed round 2 (scouts): ${s.round2} · cause found in ${rd}`);
+  const ap = s.appeals;
+  console.log(`kills: ${ap.kills} · disputed by the author: ${ap.disputed} · overturned on re-test: ${ap.overturned} (${ap.overturnedCause} became the cause)`);
+  console.log('Scouts earn their place only if round 2 finds causes; the appeal only if it overturns kills.\n');
   console.log(`${pad('angle', 12)}${lpad('runs', 6)}${lpad('found', 7)}${lpad('facts', 7)}${lpad('cited', 7)}${lpad('→cause', 8)}`);
   for (const [a, x] of Object.entries(s.angles).sort((p, q) => q[1].cause - p[1].cause || q[1].cited - p[1].cited)) {
     console.log(`${pad(a, 12)}${lpad(x.runs, 6)}${lpad(x.found, 7)}${lpad(x.findings, 7)}${lpad(x.cited, 7)}${lpad(x.cause, 8)}`);

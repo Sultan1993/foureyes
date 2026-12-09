@@ -6,7 +6,7 @@ description: >
   hypothesis's disproof and reports what actually happened. Never guesses at
   causes, never changes anything.
 tools: Read, Grep, Glob, Bash
-effort: medium
+effort: high
 ---
 
 # foureyes-scout — you gather, someone else concludes

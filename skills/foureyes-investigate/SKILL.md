@@ -2,9 +2,10 @@
 name: foureyes-investigate
 description: >
   Investigate a bug or a vague "something is wrong here" with two model families.
-  Scouts sweep the codebase from several angles at once, then Fable and Sol form
-  hypotheses independently and blind, the cheapest disproof of each is actually
-  run, and survivors are attacked by the other model. Produces a cause with its
+  Fable and Sol each read the code and form hypotheses independently and blind,
+  the cheapest disproof of each is actually run (the author may dispute a kill
+  once), and survivors are attacked by the other model. When a round kills
+  everything, scouts sweep from six angles and both try again. Produces a cause with its
   evidence — or an honest "not established" plus what is now ruled out. Diagnoses
   only: it never changes code and never commits. The one thing it writes is its
   own report. Flags:
@@ -19,7 +20,7 @@ background: false
 # foureyes-investigate — widen, guess, prove, attack, conclude
 
 You are the COORDINATOR. You gather nothing and conclude nothing on your own:
-scouts look, two models hypothesise, evidence decides.
+two models hypothesise, scouts test, evidence decides.
 
 This skill runs in its own subagent (`context: fork`) on Opus at `medium`, so the
 coordinator is the same model whoever starts it. `background: false` keeps the
@@ -44,8 +45,8 @@ If the user wants the fix, they hand the conclusion to `foureyes-build` as a
 brief, which keeps the fix inside the pipeline instead of around it.
 
 ## Announce
-"Using foureyes-investigate: scouts sweep, then Fable and Sol form hypotheses
-independently and we test the cheapest disproof of each. Roughly 15-25 minutes,
+"Using foureyes-investigate: Fable and Sol form hypotheses independently and
+we test the cheapest disproof of each. Roughly 15-25 minutes,
 and it diagnoses without changing anything."
 
 Running as a subagent, nobody sees this until the end, so do not wait for an
@@ -84,23 +85,109 @@ that the conclusion rests on one model.
 
 Restate in ONE line what you understood the symptom to be. A statement, never a
 question. **Vague is a legitimate input**: "auth feels flaky sometimes" is enough
-to start, because Step 2 is the answer to vagueness — you do not need a lead, you
-need coverage. Asking the user to sharpen it first is asking them to do the
-investigation.
+to start: both proposers read the code for themselves, and Step 4 widens the
+search when they miss. Asking the user to sharpen it first is asking them to do
+the investigation.
 
 Record two things, because they change what is possible rather than what is
 likely:
 - **Is there a reproduction?** If yes, note the exact command. If no, say so —
-  hypotheses whose disproof needs a repro cost far more, and Step 4 orders on cost.
+  hypotheses whose disproof needs a repro cost far more, and Step 3 orders on cost.
 - **When did it start, if known?** A date or a release turns `git log` from a
   haystack into a range.
 
-## Step 2 — Scouts sweep, concurrently
+## Step 2 — Two proposers, blind, from the symptom alone
+
+Issue BOTH in ONE message. Neither input mentions the other model, and no scout
+runs first: each proposer does its own reading. On six established
+investigations (2026-12-09) both models found the cause unaided in all six, and
+sending scouts first added 76% to the Claude cost without changing one result.
+The breadth scouts bring is kept for Step 4, when a first round has missed.
+
+```bash
+# Sol. NOT a seam: pass no CODEX_CRITIC_ROUND and expect no GATE line.
+printf '%s\n' "PROPOSE" "SYMPTOM: <one line>" "REPRO: <command or 'none'>" \
+  "STARTED: <when, or 'unknown'>" \
+  | CODEX_CRITIC_MODEL=gpt-6.2-astra CODEX_CRITIC_EFFORT=medium "$WRAP" investigate
+```
+…and `subagent_type: foureyes-investigator`, `model: fable`, same content, as Assignment
+PROPOSE. Both emit the same template, so Step 3 is a copy rather than a rewrite.
+
+Say in one line that Sol is thinking and may take a few minutes; a silent
+terminal reads as a hang.
+
+Failure is not symmetric (and every branch below applies only after Step 0's
+three attempts):
+- **Sol fails, times out, or returns nothing usable** → continue with Fable alone
+  and say so. Name a timeout AS a timeout; filing it under "the critic failed"
+  hides the systematic loss of the second model.
+- **Fable fails** → continue with Sol alone and say so. Unlike the drafting
+  seams, neither model is load-bearing here: one set of hypotheses still tests.
+- **Neither returns a usable hypothesis** → go to Step 4: that is exactly the
+  case the scouts are for.
+
+## Step 3 — Pool, rank by cost, and test
+
+Pool both sets into one list, numbered from 1 (a second round numbers on from
+where the first stopped), ordered **alphabetically by claim** — deterministic,
+derived from content, and uncorrelated with who wrote it, whereas alternating
+the two makes index parity an authorship label.
+
+> **You may not test a hypothesis neither proposer named.** If you think of a
+> better one, it goes back to a proposer or it does not happen.
+
+Merge duplicates — two spellings of one mechanism is one entry, and note that
+both models reached it. **Agreement is a prior, never a verdict.** Two models
+converging on the same wrong cause is worse than one, because the agreement reads
+as confirmation and sends someone to fix working code. It moves a hypothesis up
+the queue; it never skips it past evidence.
+
+Then test in **cheapest-disproof-first** order — not likeliest-first. A
+thirty-second check that eliminates a middling hypothesis is worth more than a
+twenty-minute one on the favourite, because it shrinks the field either way.
+
+Dispatch `foureyes-scout` with **Assignment E**, one per hypothesis, `model:
+sonnet` (effort `high` is pinned in its file: a test that observes the wrong
+thing kills a true cause). Independent tests go in ONE message. Act on each
+verdict:
+
+| verdict | what you do |
+|---|---|
+| `KILLED` | strike it, unless its author wins the appeal below; record what killed it under ruled-out |
+| `SURVIVES` | it goes to Step 5 |
+| `INCONCLUSIVE` | the observation could not be made. Say why, and either supply what was missing or move it to the bottom of the queue. **Never promote it to `SURVIVES`** — an untested hypothesis and a tested one are different things, and conflating them keeps a dead theory alive for an hour. |
+
+**The author may dispute a kill, once.** A test can kill a true cause by looking
+in the wrong place: the wrong file, a condition the failing case never meets, a
+path that does not run. Send each proposer its own `KILLED` hypotheses, each with
+the scout's `OBSERVATION` and `RESULT`, as Assignment APPEAL, both in ONE message:
+
+```bash
+printf '%s\n' "APPEAL" "SYMPTOM: <one line>" "" "<per killed hypothesis: its number, claim, MECHANISM, DISPROOF, and the scout's OBSERVATION and RESULT>" \
+  | CODEX_CRITIC_MODEL=gpt-6.2-astra CODEX_CRITIC_EFFORT=medium "$WRAP" investigate
+```
+…and `foureyes-investigator`, `model: fable`, for Fable's. A hypothesis both proposed goes
+to both; a proposer with no kills gets no call. Each answers `ACCEPT` or
+`DISPUTE` with the observation that would actually test the mechanism. Run each
+disputed observation as one more Assignment E, in ONE message; its verdict
+stands, and there is no second appeal. An appeal call that fails or is
+unparseable counts as `ACCEPT`: the kill was an observation, and a broken call
+is no evidence against it.
+
+When something reached `SURVIVES`, go to Step 5. When nothing did, go to Step 4.
+
+## Step 4 — Nothing survived: scouts widen, both models try again
+
+Only when no hypothesis reached `SURVIVES` after the appeals.
+
+**Budget: at most 2 rounds of hypothesise-then-test.** This is the second and
+last. After it, conclude with what you have: an investigation that re-reads
+always finds one more thing to check, and the budget is the whole point.
 
 Dispatch `subagent_type: foureyes-scout` with **Assignment S**, one per angle,
 **all in ONE message** — they are independent and the latency floor is one
-dispatch. Pass `model: sonnet` explicitly (effort is pinned medium in its
-frontmatter). Give each scout the symptom and exactly ONE angle:
+dispatch. Pass `model: sonnet` explicitly. Give each scout the symptom and
+exactly ONE angle:
 
 | angle | what it covers |
 |---|---|
@@ -117,76 +204,23 @@ problem is not where everyone assumed. `--angles a,b,c` overrides the set for a
 user who already knows the shape of it.
 
 Scouts report facts with addresses and **never name a cause** — a scout arriving
-with a theory contaminates both proposers in Step 3, and their independence is
-the only thing making two of them worth more than one.
+with a theory contaminates both proposers, and their independence is the only
+thing making two of them worth more than one.
 
 Number every scout finding `<angle>-<n>` in the order the scout listed it
-(`recent-1`, `recent-2`, `deps-1`, …) before Step 3 hands them over. The
-proposers cite those ids under `BASED ON`, and Step 6 records them, which is how
-`foureyes-ledger` later tells which angles lead to causes and which only add
-reading.
-
-## Step 3 — Two proposers, blind and concurrent
-
-Issue BOTH in ONE message. Neither input mentions the other model.
+(`recent-1`, `recent-2`, `deps-1`, …). Then send both proposers Step 2's two
+calls again, adding everything round one ruled out and the numbered findings:
 
 ```bash
-# Sol. NOT a seam: pass no CODEX_CRITIC_ROUND and expect no GATE line.
 printf '%s\n' "PROPOSE" "SYMPTOM: <one line>" "REPRO: <command or 'none'>" \
-  "STARTED: <when, or 'unknown'>" "" "SCOUT FINDINGS:" "<all scout reports, findings numbered>" \
+  "STARTED: <when, or 'unknown'>" "" "RULED OUT:" "<each killed hypothesis and the observation that killed it>" \
+  "" "SCOUT FINDINGS:" "<all scout reports, findings numbered>" \
   | CODEX_CRITIC_MODEL=gpt-6.2-astra CODEX_CRITIC_EFFORT=medium "$WRAP" investigate
 ```
-…and `subagent_type: foureyes-investigator`, `model: fable`, same content, as Assignment
-PROPOSE. Both emit the same template, so Step 4 is a copy rather than a rewrite.
-
-Say in one line that Sol is thinking and may take a few minutes; a silent
-terminal reads as a hang.
-
-Failure is not symmetric (and every branch below applies only after Step 0's
-three attempts):
-- **Sol fails, times out, or returns nothing usable** → continue with Fable alone
-  and say so. Name a timeout AS a timeout; filing it under "the critic failed"
-  hides the systematic loss of the second model.
-- **Fable fails** → continue with Sol alone and say so. Unlike the drafting
-  seams, neither model is load-bearing here: one set of hypotheses still tests.
-- **Neither returns a usable hypothesis** → go to Step 6 and report
-  `NOT ESTABLISHED`, with everything both of them ruled out. That is a real
-  result, not a failure to try.
-
-## Step 4 — Pool, rank by cost, and test
-
-Pool both sets into one list, relabelled `1..N`, ordered **alphabetically by
-claim** — deterministic, derived from content, and uncorrelated with who wrote
-it, whereas alternating the two makes index parity an authorship label.
-
-> **You may not test a hypothesis neither proposer named.** If you think of a
-> better one, it goes back to a proposer or it does not happen.
-
-Merge duplicates — two spellings of one mechanism is one entry, and note that
-both models reached it. **Agreement is a prior, never a verdict.** Two models
-converging on the same wrong cause is worse than one, because the agreement reads
-as confirmation and sends someone to fix working code. It moves a hypothesis up
-the queue; it never skips it past evidence.
-
-Then test in **cheapest-disproof-first** order — not likeliest-first. A
-thirty-second check that eliminates a middling hypothesis is worth more than a
-twenty-minute one on the favourite, because it shrinks the field either way.
-
-Dispatch `foureyes-scout` with **Assignment E**, one per hypothesis, `model:
-sonnet`. Independent tests go in ONE message. Act on each verdict:
-
-| verdict | what you do |
-|---|---|
-| `KILLED` | strike it; record what killed it under ruled-out |
-| `SURVIVES` | it goes to Step 5 |
-| `INCONCLUSIVE` | the observation could not be made. Say why, and either supply what was missing or move it to the bottom of the queue. **Never promote it to `SURVIVES`** — an untested hypothesis and a tested one are different things, and conflating them keeps a dead theory alive for an hour. |
-
-**Budget: at most 2 rounds of hypothesise-then-test.** If a round kills
-everything, you may take one more — pass every ruled-out finding back to both
-proposers with the same two calls as Step 3, since eliminations are exactly what
-sharpens a second attempt. After
-the second round, conclude with what you have. An investigation that re-reads
-always finds one more thing to check, and the budget is the whole point.
+The proposers cite those ids under `BASED ON`, and Step 6 records them, which is
+how `foureyes-ledger` later tells whether the scouts ever turn a miss into a
+cause. Pool and test the new hypotheses exactly as in Step 3, appeals included;
+whatever survives goes to Step 5, and if nothing does, go to Step 6.
 
 ## Step 5 — The other model attacks the survivors
 
@@ -247,13 +281,20 @@ from the wrapper's own stderr line; never measure by hand.
 next to the report. Copy, never judge: every value comes from a scout report, a
 proposer's block, a test verdict or a refuter's answer. One object:
 ```json
-{"v": 1, "date": "YYYY-MM-DD", "status": "ESTABLISHED|LIKELY|NOT ESTABLISHED", "rounds": 1,
+{"v": 2, "date": "YYYY-MM-DD", "status": "ESTABLISHED|LIKELY|NOT ESTABLISHED", "rounds": 2,
  "angles": {"recent": 2, "errors": 0, "surface": 3, "dataflow": 1, "config": 0, "deps": 1},
- "hypotheses": [{"claim": "<one line>", "by": "fable|sol|both", "basedOn": ["recent-2"],
-   "test": "KILLED|SURVIVES|INCONCLUSIVE|UNTESTED", "refuted": true, "cause": false}]}
+ "hypotheses": [{"claim": "<one line>", "by": "fable|sol|both", "round": 2, "basedOn": ["recent-2"],
+   "test": "KILLED|SURVIVES|INCONCLUSIVE|UNTESTED", "appeal": "accepted",
+   "refuted": null, "cause": false}]}
 ```
-`angles` holds the number of findings each scout returned, `0` for nothing found,
-and only the angles that ran. `basedOn` is the union of what the proposers cited.
+`angles` is `{}` unless Step 4 ran; then it holds the number of findings each
+scout returned, `0` for nothing found, and only the angles that ran. `round` is
+the round that proposed the hypothesis. `basedOn` is the union of the scout ids
+the proposers cited, `[]` for a hypothesis resting on their own reading. `test`
+is the final verdict, after any appeal. `appeal` is `null` unless the first test
+killed it; then `accepted` (the author agreed), `upheld` (disputed, and the
+re-test killed it again) or `overturned` (disputed, and the re-test did not
+kill it).
 `refuted` is `null` when the hypothesis never reached Step 5. `cause` is `true`
 for the one hypothesis the report names as CAUSE, and only when STATUS is
 ESTABLISHED or LIKELY.

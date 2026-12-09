@@ -138,11 +138,13 @@ posts a comment without confirming.
 /foureyes-investigate the auth flow feels flaky sometimes
 ```
 
-Vague input is the expected input. Four scouts sweep the codebase at once from
-different angles — what changed recently, where errors get swallowed, the area you
-named, what touches the same data — and are forbidden from guessing at causes.
-Both models then form hypotheses blind, each carrying *the cheapest observation
-that would prove it wrong*, and those observations are actually run.
+Vague input is the expected input. Both models read the code and form hypotheses
+blind, each carrying *the cheapest observation that would prove it wrong*, and
+those observations are actually run; an author who thinks the test looked in the
+wrong place may dispute the kill once. Only when a round kills everything do six
+scouts sweep the codebase from different angles (what changed recently, where
+errors get swallowed, the area you named, what touches the same data, config,
+dependencies) before both models try again.
 
 You get a cause with the evidence that proves it, or an honest `NOT ESTABLISHED`
 plus everything now ruled out. It diagnoses only: it changes no code.
