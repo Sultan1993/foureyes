@@ -34,6 +34,8 @@ finish() {
 }
 
 if [ "$HOST" = m2 ]; then
+  # On the M2 the builder is the M2 itself: an unmapped temp repo would otherwise go to the M4, which the M2 may not reach.
+  export M2_HOST=m2
   [ -f "$HOME/agent-pr-reviewer/.claude-token" ] && CLAUDE_CODE_OAUTH_TOKEN=$(head -n 1 "$HOME/agent-pr-reviewer/.claude-token") && export CLAUDE_CODE_OAUTH_TOKEN
   [ -d "$HOME/agent-pr-reviewer/.codex" ] && export CODEX_HOME="$HOME/agent-pr-reviewer/.codex"
 fi

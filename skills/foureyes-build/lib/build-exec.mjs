@@ -118,7 +118,7 @@ export function stepsDone(logText, runId) {
 
 const isObj = x => x !== null && typeof x === 'object' && !Array.isArray(x);
 const isStr = x => typeof x === 'string';
-const okAc = a => Array.isArray(a) && a.every(e => isObj(e) && isStr(e.criterion) && typeof e.proven === 'boolean' && isStr(e.evidence));
+const okAc = a => Array.isArray(a) && a.every(e => isObj(e) && isStr(e.criterion) && typeof e.proven === 'boolean' && isStr(e.evidence) && (!e.proven || e.evidence.trim() !== ''));
 
 export function okImplementer(x) {
   return isObj(x) && ['DONE', 'DONE_WITH_CONCERNS', 'BLOCKED', 'NEEDS_CONTEXT'].includes(x.status)
@@ -175,7 +175,7 @@ export function renderReport(run) {
     defaults: run.defaults ?? [], surfaces: run.surfaces ?? [], cost,
   };
   const list = (xs, f) => (xs.length ? xs.map(f).join('\n') : '- none');
-  const acLine = a => `AC: ${a.criterion} — ${a.proven && a.evidence ? `PROVEN BY ${a.evidence}` : 'UNPROVEN'}`;
+  const acLine = a => `AC: ${a.criterion} — ${a.proven && a.evidence?.trim() ? `PROVEN BY ${a.evidence}` : 'UNPROVEN'}`;
   const sec = [
     [...['status', 'exit', 'reason', 'branch', 'baseSha', 'headSha', 'verifiedSha', 'reviewedSha'].map(k => `- ${k}: ${json[k] ?? '-'}`),
       ...['wallSecs', 'claudeCalls', 'codexCalls'].map(k => `- ${k}: ${cost[k]}`)].join('\n'),

@@ -424,6 +424,70 @@ test('recovery: a wave killed after its task commits and before its barrier runs
   fx.ctx.close();
 });
 
+test('recovery: a kill right after the task commit, before the state moves on, still runs the wave barrier first', async () => {
+  const fx = fixture((mark) => ({
+    tasks: [{ files: ['a1.txt'] }],
+    script: { write1: [put('a1.txt', '1')] },
+    opts: { barrier: `mkdir -p gen && echo g > gen/out.txt && ${mark('barrier')}`, barrierOutput: ['gen'] },
+  }));
+  const real = fx.ctx.commit;
+  fx.ctx.commit = (a) => { const r = real(a); if (a.kind === 'task') throw new Error('killed'); return r; };
+  await assert.rejects(m.execPhase(fx.ctx), /killed/);
+  assert.equal(fx.state(1), 'verifying');
+  fx.ctx.commit = real;
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  assert.deepEqual(fx.trail(), ['task 0 1', 'generated - 1', 'progress - 1']);
+  assert.equal(fx.marks('barrier').filter((x) => x.ev === 'start').length, 1);
+  assert.equal(fx.state(1), 'completed');
+  fx.ctx.close();
+});
+
+test('--barrier-output is exempt only inside the barrier: a writer or a task Verify that touches it fails', async () => {
+  const fx = fixture(() => ({
+    tasks: [{ files: ['a1.txt'] }], script: { write1: [{ writes: [{ path: 'a1.txt', content: '1' }, { path: 'gen/w.txt', content: 'w' }] }] },
+    opts: { barrier: 'true', barrierOutput: ['gen'] },
+  }));
+  assert.equal(await m.execPhase(fx.ctx), 'stop');
+  assert.match(fx.ctx.state.reason, /^stray-path: .*gen\/w\.txt/);
+  fx.ctx.close();
+  const fy = fixture(() => ({
+    tasks: [{ files: ['a1.txt'], verify: 'mkdir -p gen && echo x > gen/v.txt' }], script: { write1: [put('a1.txt', '1')] },
+    opts: { barrier: 'true', barrierOutput: ['gen'] },
+  }));
+  assert.equal(await m.execPhase(fy.ctx), 'continue');
+  assert.equal(fy.state(1), 'failed');
+  assert.match(fy.reason(1), /dirtied-tree/);
+  assert.ok(!fy.has('gen/v.txt'));
+  fy.ctx.close();
+});
+
+test('a Verify that changes a sibling task file mode is dirtied-tree and the mode is put back', async () => {
+  const fx = fixture(() => ({
+    tasks: [{ files: ['a1.txt'], verify: 'chmod +x a2.txt' }, { files: ['a2.txt'] }],
+    script: { write1: [put('a1.txt', '1')], write2: [put('a2.txt', '2')] },
+  }));
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  assert.equal(fx.state(1), 'failed');
+  assert.match(fx.reason(1), /dirtied-tree/);
+  assert.equal(fx.state(2), 'completed');
+  assert.match(sh(fx.wt, 'ls-files', '-s', 'a2.txt'), /^100644 /);
+  fx.ctx.close();
+});
+
+test('a barrier repair re-reviews the wave task it touched on the repaired tree, and the wave reuses that review', async () => {
+  const fx = fixture((mark) => ({
+    tasks: [{ files: ['a1.txt'], verify: mark('v1') }],
+    script: { write1: [put('a1.txt', 'broken\n')], repair: [put('a1.txt', 'fixed\n')] },
+    opts: { barrier: 'grep -q fixed a1.txt' },
+  }));
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  assert.equal(fx.calls('repair').length, 1);
+  assert.equal(fx.marks('v1').filter((x) => x.ev === 'start').length, 2, 'Verify ran again on the repaired tree');
+  assert.equal(fx.calls('review1').length, 1, 'one review, made after the repair and reused by the wave');
+  assert.equal(fx.state(1), 'completed');
+  fx.ctx.close();
+});
+
 test('a barrier output path that was untracked at the start stops the run before any write (path-collision)', async () => {
   const fx = fixture(() => ({
     tasks: [{ files: ['a1.txt'] }],

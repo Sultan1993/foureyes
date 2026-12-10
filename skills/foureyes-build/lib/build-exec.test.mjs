@@ -80,6 +80,10 @@ test('validators accept contract shapes and reject bad ones', () => {
   assert.ok(!m.reviewPassed({ ...rev, ac: [{ ...ac[0], proven: false }] }, ['c1']), 'unproven criterion');
   assert.ok(!m.reviewPassed({ ...rev, ac: [{ ...ac[0], criterion: 'other' }] }, ['c1']), 'inexact string');
   assert.ok(!m.reviewPassed({ ...rev, spec: 'fail' }, ['c1']));
+  for (const evidence of ['', '  \n']) {
+    assert.ok(!m.reviewPassed({ ...rev, ac: [{ ...ac[0], evidence }] }, ['c1']), 'proven with blank evidence');
+    assert.ok(!m.okGate({ ac: [{ ...ac[0], evidence }] }, ['c1']), 'gate proven with blank evidence');
+  }
   assert.ok(m.okGate({ ac }, ['c1']));
   assert.ok(!m.okGate({ ac }, ['c1', 'c2']));
   assert.ok(!m.okGate({}, ['c1']));

@@ -345,6 +345,21 @@ test('resume after the runner\'s own seam revision of a handed-in spec accepts t
   assert.match(JSON.parse(readFileSync(join(s.wt, `${HAND}.tasks.json`), 'utf8')).tasks[0].description, /echo revised/);
 });
 
+test('a kill after the drafter edited a handed-in spec but before the seam commit: resume restores the committed spec and redoes the revision', async () => {
+  const revised = [task(1, { files: ['a.txt'], verify: 'echo revised' }), task(2, { files: ['b.txt'] })];
+  const w = written(HAND, spec({ tasks: revised }), disp('fixed'));
+  const s = handed(() => ({ writer: [w, w], verdicts: [verdict([['Critical', 'c']]), verdict()] }), { specRounds: 2 }, { mirror: mirrorOf([]) });
+  const real = s.ctx.commit;
+  s.ctx.commit = (a) => { if (a.kind === 'spec-seam' && a.n === 1) throw new Error('killed'); return real(a); };
+  await assert.rejects(m.specPhase(s.ctx), /killed/);
+  s.ctx.close();
+  assert.match(readFileSync(join(s.wt, HAND), 'utf8'), /echo revised/, 'the uncommitted edit is on disk');
+  const ctx = loadRun(s.ctx.runDir, { env: s.env });
+  assert.equal(await m.specPhase(ctx), 'continue');
+  assert.deepEqual(steps(s.wt, s.base0), ['spec-seam 1', 'spec-seam 2', 'docs 2']);
+  assert.match(JSON.parse(readFileSync(join(s.wt, `${HAND}.tasks.json`), 'utf8')).tasks[0].description, /echo revised/);
+});
+
 test('completed entries are kept; ambiguous-resume when a pending task\'s files changed after the spec was committed', async () => {
   const keep = handed(() => ({}), {}, { mirror: mirrorOf(['completed']) });
   assert.equal(await m.specPhase(keep.ctx), 'continue');

@@ -71,3 +71,18 @@
 - [Critical] intentional — Invalid revisions skip Task 8’s Opus fallback
 - [Critical] fixed — Cost accounting can select an earlier usage record
 - [Critical] open — The pinned range omits the comparison deliverable and final gate evidence
+
+## code · round 2 · 2026-12-10 · 186s
+- [Critical] fixed — Resume can still skip a wave’s barrier
+- [Critical] fixed — Handed-in spec recovery still rejects an uncommitted seam revision
+- [Critical] fixed — A task can commit files outside its declared list
+- [Critical] fixed — Verify can miss and retain a sibling’s mode change
+- [Critical] fixed — Generated output is exempt outside the barrier
+- [Critical] fixed — Repair skips the required review of newly committed wave tasks
+- [Critical] fixed — A completed task or gate can still have an empty proof
+- [Critical] fixed — Paused resume mutates the run before taking its lock
+- [Critical] intentional — Signals and deadlines leave a dead run recorded as running
+- [Critical] intentional — Task 8’s Opus fallback remains an explicit deviation
+- [Critical] open — Task 16 has no qualifying M2 result
+- [Critical] open — Task 17’s comparison deliverable is absent
+- [Critical] open — Task 18’s final suite result is unconfirmed

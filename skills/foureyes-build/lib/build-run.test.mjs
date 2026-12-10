@@ -347,6 +347,18 @@ test('resume applies the deadline stored in run.json', async () => {
   assert.equal(w.claudeCalls('# Your assignment: Task 1').length, 1);
 });
 
+test('a paused resume refused before the lock work (wrong branch) leaves the run dir alone: no answer.json, still paused', async () => {
+  const w = world({ scenario: { arbiter: FIX('arbiter') } });
+  assert.equal((await BRIEF(w, ['--ask', 'approach']).done).code, 5);
+  sh(w.wt, 'checkout', '-q', '-b', 'elsewhere');
+  const answer = join(dirname(w.runDir), 'note.answer.json');
+  writeFileSync(answer, JSON.stringify(FIX('answer')));
+  const r = await w.resume(['--answer-file', answer]).done;
+  assert.match(r.err, /branch-changed/);
+  assert.equal(existsSync(join(w.runDir, 'answer.json')), false);
+  assert.equal(w.state().status, 'paused');
+});
+
 test('a paused run needs its answer file; resumed with the fixture answer it continues with the answered approach', async () => {
   const w = world({ scenario: { arbiter: FIX('arbiter') } });
   const first = await BRIEF(w, ['--ask', 'approach']).done;

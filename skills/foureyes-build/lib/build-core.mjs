@@ -2,7 +2,7 @@
 // executor, the outside check and recovery. No stage logic: the stages call this through a Ctx.
 import { spawn, spawnSync } from 'node:child_process';
 import {
-  existsSync, linkSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, renameSync, unlinkSync, lstatSync,
+  existsSync, linkSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, renameSync, unlinkSync, lstatSync, statSync,
   realpathSync, openSync, closeSync, writeSync,
 } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
@@ -240,7 +240,7 @@ function makeCtx({ state, runDir, opts, env, runLock, runToken, verifyLock }) {
     if (head !== state.headSha) why.push(`HEAD moved from ${String(state.headSha).slice(0, 9)} to ${head.slice(0, 9)}`);
     const ok = allowed.map(normalizePath);
     const stray = statusEntries(git(['status', '--porcelain', '-z', '--untracked-files=all']).out)
-      .filter((e) => !(e.xy === '??' && state.untracked.includes(e.path)) && !ok.some((a) => under(e.path, a)))
+      .filter((e) => !(e.xy === '??' && state.untracked.includes(e.path)) && !ok.includes(e.path))
       .map((e) => e.path);
     if (stray.length) why.push(`stray path: ${stray.join(', ')}`);
     return why.length ? why.join('; ') : null;
@@ -306,7 +306,9 @@ function makeCtx({ state, runDir, opts, env, runLock, runToken, verifyLock }) {
         .map((e) => {
           let h = 'gone';
           try { h = createHash('sha1').update(readFileSync(join(state.worktree, e.path))).digest('hex'); } catch { /* removed or a directory */ }
-          return `${e.xy} ${e.path} ${h}`;
+          let mode = '';
+          try { mode = (statSync(join(state.worktree, e.path)).mode & 0o777).toString(8); } catch { /* removed */ }
+          return `${e.xy} ${e.path} ${h} ${mode}`;
         }).join('\n');
       const before = snap();
       const sha = headNow();

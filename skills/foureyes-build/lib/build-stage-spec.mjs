@@ -351,6 +351,17 @@ async function handedIn(ctx) {
   const specPath = normalizePath(isAbsolute(opts.spec) ? relative(ctx.worktree, opts.spec) : opts.spec);
   if (specPath.startsWith('..') || !existsSync(join(ctx.worktree, specPath))) throw new Stop('spec-missing', `${opts.spec} is not a file of the worktree`);
   const mirrorPath = `${specPath}.tasks.json`;
+  // A kill after the drafter edited the spec but before the seam commit: put the spec and mirror back to the committed
+  // version and drop the saved dispositions, so the saved verdict redoes the revision.
+  let round = 1;
+  while (hasStep(ctx, 'spec-seam', round)) round += 1;
+  const open = join(ctx.runDir, `seam-spec-r${round}.json`);
+  if (existsSync(open)) {
+    const tracked = [specPath, mirrorPath].filter((p) => ctx.git(['ls-files', '--error-unmatch', '--', p]).code === 0);
+    if (tracked.length && ctx.git(['diff', '--quiet', 'HEAD', '--', ...tracked]).code !== 0) ctx.git(['checkout', 'HEAD', '--', ...tracked]);
+    const rec = readJson(open);
+    if (rec.dispositions) { delete rec.dispositions; writeFileSync(open, JSON.stringify(rec, null, 2)); }
+  }
   // After this run's own seam revision the intake mirror is stale by design (derive writes the new one): do not compare to it.
   const seamed = new RegExp(`^Foureyes-Step: ${state.id} spec-seam - \\d+$`, 'm').test(ctx.git(['log', '--format=%B', `${state.baseSha}..HEAD`]).out);
   const mirror = !seamed && existsSync(join(ctx.worktree, mirrorPath)) ? readJson(join(ctx.worktree, mirrorPath)) : null;

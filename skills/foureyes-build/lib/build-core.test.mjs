@@ -317,6 +317,25 @@ test('ctx.outsideCheck reports a stray path, a moved HEAD and a changed branch',
   c.close();
 });
 
+test('ctx.outsideCheck takes a declared path exactly: a directory under a declared file path is stray', () => {
+  const wt = repo();
+  const c = started(wt);
+  mkdirSync(join(wt, 'decl.txt'));
+  writeFileSync(join(wt, 'decl.txt', 'inner'), 'x');
+  assert.match(c.outsideCheck(['decl.txt']), /stray path: decl\.txt\/inner/);
+  assert.equal(c.outsideCheck(['decl.txt/inner']), null);
+  c.close();
+});
+
+test('ctx.verify sees an executable-bit change on an already modified file', async () => {
+  const wt = repo();
+  const c = started(wt);
+  writeFileSync(join(wt, 'a.txt'), 'sibling work');
+  assert.equal((await c.verify('true', 'm1.txt')).dirtied, false);
+  assert.equal((await c.verify('chmod +x a.txt', 'm2.txt')).dirtied, true);
+  c.close();
+});
+
 test('checkPaths reports each unsafe-path rule and a path-collision', () => {
   const wt = repo();
   mkdirSync(join(wt, 'dir')); writeFileSync(join(wt, 'dir', 'f'), 'f');

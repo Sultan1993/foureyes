@@ -148,18 +148,18 @@ export async function resumeBuild(runDir, opts = {}) {
   if (raw.status === 'paused') {
     if (opts.answerFile) {
       try { readJson(opts.answerFile); } catch { return refused(new BuildError('bad-answer', `${opts.answerFile} is not readable JSON`)); }
-      copyFileSync(opts.answerFile, join(dir, 'answer.json'));
     } else if (!existsSync(join(dir, 'answer.json'))) return refused(new BuildError('answer-needed', 'a paused run needs --answer-file'));
   } else if (raw.status !== 'running') return summary(raw, dir); // nothing to resume
   let ctx;
-  // a `wait` started now must not read the old pause
-  if (raw.status === 'paused') putJson(join(dir, 'run.json'), { ...raw, status: 'running', pid: process.pid });
+  // loadRun takes the run lock and checks branch/HEAD first; only then does the run dir change
   try { ctx = loadRun(dir, { env: opts.env }); } catch (e) {
     if (!(e instanceof BuildError)) throw e;
     // the run stays resumable (move back to the branch, then resume); the reason is for the coordinator
-    putJson(join(dir, 'run.json'), e.reason === 'run-locked' ? raw : { ...raw, reason: e.reason, reasonDetail: e.message });
+    if (e.reason !== 'run-locked') putJson(join(dir, 'run.json'), { ...raw, reason: e.reason, reasonDetail: e.message });
     return refused(e);
   }
+  // loadRun already saved status running, so a `wait` never reads the old pause
+  if (raw.status === 'paused' && opts.answerFile) copyFileSync(opts.answerFile, join(dir, 'answer.json'));
   Object.assign(ctx.state, { exit: null, reason: null, reasonDetail: null });
   return drive(ctx);
 }
