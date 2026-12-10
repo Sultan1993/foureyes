@@ -5,13 +5,15 @@
    "id": 0,
    "subject": "Task 1: Smoke: writer argv, resume, saved sessions",
    "description": "### Task 1: Smoke: writer argv, resume, saved sessions\n\n**Goal:** Record on the laptop and the M2 how a nested writer call behaves with allow rules for its files, whether print-mode resume works with the isolation flags, and where its session transcript is saved.\n\n**Files:**\n- Create: `docs/foureyes/specs/2026-12-10-build-v2-smoke.md`\n\n**Acceptance Criteria:**\n- The record has the ten key lines of Cross-Task Contracts with allowed values, then `## Evidence` with the exact argv, exit codes and observed output per probe and host\n- Evidence covers the writer argv on a fixture repo: an allowed edit, creation of a new listed file, what happens to a sibling write by Edit and by Write, that no Bash tool is offered, and that the project hook, MCP server and CLAUDE.md are not loaded\n- Evidence covers a second turn with `--resume` that recalls a nonce from the first, the flags dropped or added, and the transcript file of a print-mode call made without `--no-session-persistence`\n- Evidence shows where Codex prints its token count\n- An unreachable M2 gives `M2: not-run` with the error; nothing is guessed\n- Scratch folders on both hosts are removed and no token value appears in the file\n\n**Verify:** `test $(grep -c -E '^(EDIT_RULE_FORM|WRITER_TOOLS|RULES_DENY_SIBLING|RESUME|RESUME_FLAGS|TRANSCRIPT|CODEX_TOKENS|PROJECT_SURFACES|M2|CLAUDE_VERSION): ' docs/foureyes/specs/2026-12-10-build-v2-smoke.md) -eq 10`\n\n```json:metadata\n{\"files\": [\"docs/foureyes/specs/2026-12-10-build-v2-smoke.md\"], \"modelTier\": \"frontier\", \"verifyCommand\": \"test $(grep -c -E '^(EDIT_RULE_FORM|WRITER_TOOLS|RULES_DENY_SIBLING|RESUME|RESUME_FLAGS|TRANSCRIPT|CODEX_TOKENS|PROJECT_SURFACES|M2|CLAUDE_VERSION): ' docs/foureyes/specs/2026-12-10-build-v2-smoke.md) -eq 10\", \"acceptanceCriteria\": [\"The record has the ten key lines of Cross-Task Contracts with allowed values, then `## Evidence` with the exact argv, exit codes and observed output per probe and host\", \"Evidence covers the writer argv on a fixture repo: an allowed edit, creation of a new listed file, what happens to a sibling write by Edit and by Write, that no Bash tool is offered, and that the project hook, MCP server and CLAUDE.md are not loaded\", \"Evidence covers a second turn with `--resume` that recalls a nonce from the first, the flags dropped or added, and the transcript file of a print-mode call made without `--no-session-persistence`\", \"Evidence shows where Codex prints its token count\", \"An unreachable M2 gives `M2: not-run` with the error; nothing is guessed\", \"Scratch folders on both hosts are removed and no token value appears in the file\"], \"blockedBy\": []}\n```\n",
-   "blockedBy": []
+   "blockedBy": [],
+   "status": "completed"
   },
   {
    "id": 1,
    "subject": "Task 2: Scaffold: move plan-viz, stub modules, pin fixtures",
    "description": "### Task 2: Scaffold: move plan-viz, stub modules, pin fixtures\n\n**Goal:** Put `plan-viz.mjs` and its test under the build skill, fix every reference, create every new module with the contract's exports as stubs, and write the pause fixtures.\n\n**Files:**\n- Create: `skills/foureyes-build/lib/plan-viz.mjs`, `skills/foureyes-build/lib/plan-viz.test.mjs`, `skills/foureyes-build/lib/build-plan.mjs`, `skills/foureyes-build/lib/build-plan.test.mjs`, `skills/foureyes-build/lib/build-exec.mjs`, `skills/foureyes-build/lib/build-exec.test.mjs`, `skills/foureyes-build/lib/build-core.mjs`, `skills/foureyes-build/lib/build-core.test.mjs`, `skills/foureyes-build/lib/build-stage-spec.mjs`, `skills/foureyes-build/lib/build-stage-spec.test.mjs`, `skills/foureyes-build/lib/build-stage-exec.mjs`, `skills/foureyes-build/lib/build-stage-exec.test.mjs`, `skills/foureyes-build/lib/build-stage-close.mjs`, `skills/foureyes-build/lib/build-stage-close.test.mjs`, `skills/foureyes-build/lib/build-run.mjs`, `skills/foureyes-build/lib/build-run.test.mjs`, `skills/foureyes-build/test/fixtures/pause/pool.json`, `skills/foureyes-build/test/fixtures/pause/arbiter.json`, `skills/foureyes-build/test/fixtures/pause/question.json`, `skills/foureyes-build/test/fixtures/pause/answer.json`, `skills/foureyes-build/test/fixtures/pause/pick.json`\n- Modify: `scripts/pipeline-stats.mjs`, `tests/run.sh`, `tests/prose-contracts.test.sh`, `skills/foureyes-build/SKILL.md`, `skills/foureyes-brainstorm/SKILL.md`\n- Delete: `skills/foureyes-brainstorm/lib/plan-viz.mjs`, `skills/foureyes-brainstorm/lib/plan-viz.test.mjs`\n\n**Acceptance Criteria:**\n- Each plan-viz file exists at the new path with content identical to the old one apart from self-referencing paths, the old files are deleted, and the implementer ran no git command that changes state\n- No file outside `docs/` and `CHANGELOG.md` contains `skills/foureyes-brainstorm/lib`; in the five modified files only that path string changes, plus the suite list in `tests/run.sh`\n- Every new module exports each name listed for it in Cross-Task Contracts with a body that throws `not implemented` or holds the stated constant, and each new test asserts those export names\n- The five fixture files hold exactly the JSON values pinned in Cross-Task Contracts\n- `tests/run.sh` lists 14 suites, with `plan-viz.test.mjs` at its new path\n\n**Verify:** `builder sh -c 'node --test skills/foureyes-build/lib/*.test.mjs scripts/pipeline-stats.test.mjs && bash tests/prose-contracts.test.sh && test ! -e skills/foureyes-brainstorm/lib'`\n\n```json:metadata\n{\"files\": [\"skills/foureyes-build/lib/plan-viz.mjs\", \"skills/foureyes-build/lib/plan-viz.test.mjs\", \"skills/foureyes-build/lib/build-plan.mjs\", \"skills/foureyes-build/lib/build-plan.test.mjs\", \"skills/foureyes-build/lib/build-exec.mjs\", \"skills/foureyes-build/lib/build-exec.test.mjs\", \"skills/foureyes-build/lib/build-core.mjs\", \"skills/foureyes-build/lib/build-core.test.mjs\", \"skills/foureyes-build/lib/build-stage-spec.mjs\", \"skills/foureyes-build/lib/build-stage-spec.test.mjs\", \"skills/foureyes-build/lib/build-stage-exec.mjs\", \"skills/foureyes-build/lib/build-stage-exec.test.mjs\", \"skills/foureyes-build/lib/build-stage-close.mjs\", \"skills/foureyes-build/lib/build-stage-close.test.mjs\", \"skills/foureyes-build/lib/build-run.mjs\", \"skills/foureyes-build/lib/build-run.test.mjs\", \"skills/foureyes-build/test/fixtures/pause/pool.json\", \"skills/foureyes-build/test/fixtures/pause/arbiter.json\", \"skills/foureyes-build/test/fixtures/pause/question.json\", \"skills/foureyes-build/test/fixtures/pause/answer.json\", \"skills/foureyes-build/test/fixtures/pause/pick.json\", \"scripts/pipeline-stats.mjs\", \"tests/run.sh\", \"tests/prose-contracts.test.sh\", \"skills/foureyes-build/SKILL.md\", \"skills/foureyes-brainstorm/SKILL.md\", \"skills/foureyes-brainstorm/lib/plan-viz.mjs\", \"skills/foureyes-brainstorm/lib/plan-viz.test.mjs\"], \"modelTier\": \"standard\", \"verifyCommand\": \"builder sh -c 'node --test skills/foureyes-build/lib/*.test.mjs scripts/pipeline-stats.test.mjs && bash tests/prose-contracts.test.sh && test ! -e skills/foureyes-brainstorm/lib'\", \"acceptanceCriteria\": [\"Each plan-viz file exists at the new path with content identical to the old one apart from self-referencing paths, the old files are deleted, and the implementer ran no git command that changes state\", \"No file outside `docs/` and `CHANGELOG.md` contains `skills/foureyes-brainstorm/lib`; in the five modified files only that path string changes, plus the suite list in `tests/run.sh`\", \"Every new module exports each name listed for it in Cross-Task Contracts with a body that throws `not implemented` or holds the stated constant, and each new test asserts those export names\", \"The five fixture files hold exactly the JSON values pinned in Cross-Task Contracts\", \"`tests/run.sh` lists 14 suites, with `plan-viz.test.mjs` at its new path\"], \"blockedBy\": []}\n```\n",
-   "blockedBy": []
+   "blockedBy": [],
+   "status": "completed"
   },
   {
    "id": 2,
@@ -19,7 +21,8 @@
    "description": "### Task 3: One scheduler: file-aware waves\n\n**Goal:** Make `computeWaves` schedule by dependencies and file-disjointness on one lexical path spelling, and accept the `deletes` fence key.\n\n**Files:**\n- Modify: `skills/foureyes-build/lib/plan-viz.mjs`, `skills/foureyes-build/lib/plan-viz.test.mjs`\n\n**Acceptance Criteria:**\n- `normalizePath` gives one string for `./a/./b.txt`, `a//b.txt` and an NFD spelling of the same name, and keeps `A.txt` and `a.txt` distinct\n- Two ready tasks that share a normalized path land in different waves, lower id first, with one `file-overlap` problem; no returned wave has two tasks sharing a path\n- `computeWaves(tasks, { serial: true })` returns only waves of width 1 in the same relative order\n- Cycles and unknown dependencies are still reported as problems; `deletes` is in `FENCE_KEYS`\n- The same-wave overlap loop in `detectProblems` is removed, `analyze` still returns the overlap problems, and the rendered page still shows them\n\n**Verify:** `builder sh -c 'node --test skills/foureyes-build/lib/plan-viz.test.mjs'`\n\n```json:metadata\n{\"files\": [\"skills/foureyes-build/lib/plan-viz.mjs\", \"skills/foureyes-build/lib/plan-viz.test.mjs\"], \"modelTier\": \"standard\", \"verifyCommand\": \"builder sh -c 'node --test skills/foureyes-build/lib/plan-viz.test.mjs'\", \"acceptanceCriteria\": [\"`normalizePath` gives one string for `./a/./b.txt`, `a//b.txt` and an NFD spelling of the same name, and keeps `A.txt` and `a.txt` distinct\", \"Two ready tasks that share a normalized path land in different waves, lower id first, with one `file-overlap` problem; no returned wave has two tasks sharing a path\", \"`computeWaves(tasks, { serial: true })` returns only waves of width 1 in the same relative order\", \"Cycles and unknown dependencies are still reported as problems; `deletes` is in `FENCE_KEYS`\", \"The same-wave overlap loop in `detectProblems` is removed, `analyze` still returns the overlap problems, and the rendered page still shows them\"], \"blockedBy\": [2]}\n```\n",
    "blockedBy": [
     1
-   ]
+   ],
+   "status": "completed"
   },
   {
    "id": 3,
@@ -27,7 +30,8 @@
    "description": "### Task 4: build-plan.mjs: spec-phase logic\n\n**Goal:** Implement the pure functions of the spec phase declared for `build-plan.mjs`.\n\n**Files:**\n- Modify: `skills/foureyes-build/lib/build-plan.mjs`, `skills/foureyes-build/lib/build-plan.test.mjs`\n\n**Acceptance Criteria:**\n- `parseProposal` reads the shared template from text with prose before it and a repeated answer after it, returns null when no entry has all four fields; `buildPool` orders by title, numbers from 1 and maps both picks; `renderPool` names no proposer\n- `okArbiter` rejects a number outside the pool, more than 3 survivors, a recommendation that is not a survivor, a pool number in no list or in two, and a topic that fails `TOPIC_RE`\n- With the pause fixtures `buildQuestion` deep-equals `question.json`, `okAnswer` accepts `answer.json`, `applyAnswer` deep-equals `pick.json`; a null answer picks the recommendation with `by: 'unattended default'`; `okAnswer` rejects a non-option approach, a missing approach and an unknown id not in the question\n- `deriveTasks` produces 0-based ids and `blockedBy`, subjects `Task N: <subject>`, descriptions with the fence, and keeps `status: completed` from a prior mirror\n- `specProblems` marks as fatal exactly the list in the design's Validation paragraph plus markdown and mirror disagreement, and as not fatal `unknown-key`, `bad-tier`, `frontier-heavy` and `file-overlap`\n- `parseVerdict` returns null for an inconsistent block (unknown token, unknown gate, `pass` with a Critical or Important finding, another token with none) and otherwise numbers findings from 1 with continuation lines; `upsertBlock` replaces a block with the same header and appends otherwise; a clean round renders `- (none)`\n\n**Verify:** `builder sh -c 'node --test skills/foureyes-build/lib/build-plan.test.mjs'`\n\n```json:metadata\n{\"files\": [\"skills/foureyes-build/lib/build-plan.mjs\", \"skills/foureyes-build/lib/build-plan.test.mjs\"], \"modelTier\": \"standard\", \"verifyCommand\": \"builder sh -c 'node --test skills/foureyes-build/lib/build-plan.test.mjs'\", \"acceptanceCriteria\": [\"`parseProposal` reads the shared template from text with prose before it and a repeated answer after it, returns null when no entry has all four fields; `buildPool` orders by title, numbers from 1 and maps both picks; `renderPool` names no proposer\", \"`okArbiter` rejects a number outside the pool, more than 3 survivors, a recommendation that is not a survivor, a pool number in no list or in two, and a topic that fails `TOPIC_RE`\", \"With the pause fixtures `buildQuestion` deep-equals `question.json`, `okAnswer` accepts `answer.json`, `applyAnswer` deep-equals `pick.json`; a null answer picks the recommendation with `by: 'unattended default'`; `okAnswer` rejects a non-option approach, a missing approach and an unknown id not in the question\", \"`deriveTasks` produces 0-based ids and `blockedBy`, subjects `Task N: <subject>`, descriptions with the fence, and keeps `status: completed` from a prior mirror\", \"`specProblems` marks as fatal exactly the list in the design's Validation paragraph plus markdown and mirror disagreement, and as not fatal `unknown-key`, `bad-tier`, `frontier-heavy` and `file-overlap`\", \"`parseVerdict` returns null for an inconsistent block (unknown token, unknown gate, `pass` with a Critical or Important finding, another token with none) and otherwise numbers findings from 1 with continuation lines; `upsertBlock` replaces a block with the same header and appends otherwise; a clean round renders `- (none)`\"], \"blockedBy\": [2]}\n```\n",
    "blockedBy": [
     1
-   ]
+   ],
+   "status": "completed"
   },
   {
    "id": 4,
@@ -35,7 +39,8 @@
    "description": "### Task 5: build-exec.mjs: execution-phase logic\n\n**Goal:** Implement the pure functions of the execution phase declared for `build-exec.mjs`.\n\n**Files:**\n- Modify: `skills/foureyes-build/lib/build-exec.mjs`, `skills/foureyes-build/lib/build-exec.test.mjs`\n\n**Acceptance Criteria:**\n- `schedule` leaves out done tasks, puts every task that depends on a failed one in `skipped`, returns gates that no task depends on as `deferredGates` instead of placing them in a wave, and a mirror with a completed prerequisite schedules only the pending tasks; `resolveModel` honours a `model` pin and treats an unknown tier as `standard`\n- `composeBrief` puts Global Constraints first, then Cross-Task Contracts, then the design sections that mention one of the task's paths or file names, then the task block; two tasks of one spec share an identical leading part\n- `strayPaths` returns every status path that is neither allowed nor in the initial untracked list, including a rename target and a path with spaces; `stepsDone` returns every commit whose `Foureyes-Step` trailer names the given run id and ignores other runs' trailers\n- The four validators accept the shapes of Cross-Task Contracts and reject a missing field, an unknown enum value, a gate answer that omits a criterion and a fix answer that omits a finding\n- `exitOf` follows the precedence 2, 4, 3, 0, returns 5 when paused, 4 unless `verifiedSha` equals `headSha`, 3 when a required `sol` step is not `ran`, and for a `spec-only` run 0 or 3 without any `verifiedSha`\n- `renderReport` emits the eight headings and every `report.json` field; for a normal task and for a gate with evidence it renders `AC: <criterion> \u2014 PROVEN BY <evidence>`, and `UNPROVEN` for a criterion with none\n\n**Verify:** `builder sh -c 'node --test skills/foureyes-build/lib/build-exec.test.mjs'`\n\n```json:metadata\n{\"files\": [\"skills/foureyes-build/lib/build-exec.mjs\", \"skills/foureyes-build/lib/build-exec.test.mjs\"], \"modelTier\": \"standard\", \"verifyCommand\": \"builder sh -c 'node --test skills/foureyes-build/lib/build-exec.test.mjs'\", \"acceptanceCriteria\": [\"`schedule` leaves out done tasks, puts every task that depends on a failed one in `skipped`, returns gates that no task depends on as `deferredGates` instead of placing them in a wave, and a mirror with a completed prerequisite schedules only the pending tasks; `resolveModel` honours a `model` pin and treats an unknown tier as `standard`\", \"`composeBrief` puts Global Constraints first, then Cross-Task Contracts, then the design sections that mention one of the task's paths or file names, then the task block; two tasks of one spec share an identical leading part\", \"`strayPaths` returns every status path that is neither allowed nor in the initial untracked list, including a rename target and a path with spaces; `stepsDone` returns every commit whose `Foureyes-Step` trailer names the given run id and ignores other runs' trailers\", \"The four validators accept the shapes of Cross-Task Contracts and reject a missing field, an unknown enum value, a gate answer that omits a criterion and a fix answer that omits a finding\", \"`exitOf` follows the precedence 2, 4, 3, 0, returns 5 when paused, 4 unless `verifiedSha` equals `headSha`, 3 when a required `sol` step is not `ran`, and for a `spec-only` run 0 or 3 without any `verifiedSha`\", \"`renderReport` emits the eight headings and every `report.json` field; for a normal task and for a gate with evidence it renders `AC: <criterion> \u2014 PROVEN BY <evidence>`, and `UNPROVEN` for a criterion with none\"], \"blockedBy\": [2]}\n```\n",
    "blockedBy": [
     1
-   ]
+   ],
+   "status": "completed"
   },
   {
    "id": 5,
@@ -44,7 +49,8 @@
    "blockedBy": [
     0,
     1
-   ]
+   ],
+   "status": "completed"
   },
   {
    "id": 6,
@@ -53,7 +59,8 @@
    "blockedBy": [
     0,
     1
-   ]
+   ],
+   "status": "completed"
   },
   {
    "id": 7,
@@ -63,7 +70,8 @@
     3,
     5,
     6
-   ]
+   ],
+   "status": "completed"
   },
   {
    "id": 8,
@@ -73,7 +81,8 @@
     2,
     4,
     6
-   ]
+   ],
+   "status": "completed"
   },
   {
    "id": 9,
@@ -84,7 +93,8 @@
     4,
     6,
     8
-   ]
+   ],
+   "status": "completed"
   },
   {
    "id": 10,
@@ -94,7 +104,8 @@
     7,
     8,
     9
-   ]
+   ],
+   "status": "completed"
   },
   {
    "id": 11,
@@ -103,13 +114,15 @@
    "blockedBy": [
     1,
     2
-   ]
+   ],
+   "status": "completed"
   },
   {
    "id": 12,
    "subject": "Task 13: Live-gate script and fixture brief",
    "description": "### Task 13: Live-gate script and fixture brief\n\n**Goal:** Provide the script and the brief that prove an unattended brief run of the assembled runner on a host with real CLIs.\n\n**Files:**\n- Create: `skills/foureyes-build/test/live-gate.sh`, `skills/foureyes-build/test/fixture-brief.txt`\n\n**Acceptance Criteria:**\n- The fixture brief asks for two small independent modules with one check each and states that every Verify command has the form `builder sh -c '<command>'`\n- With `--here` the script builds a temp git repo under `$HOME/Development/` holding a project Claude hook, a project MCP server and a `pre-commit` hook reached through `core.hooksPath`, each of which would create a canary file, runs `build-run.mjs run --brief-file \u2026 --spec-rounds 1 --code-rounds 1` without `--ask` and with a run dir inside the temp repo's git dir, then `wait`\n- `laptop` runs the `--here` body locally; `m2` forwards it through `M2_HOST=m2 builder sh -c` and turns builder exit 3 into `LIVE-GATE m2: NOT-RUN builder unreachable` with exit 77; on the M2 the script reads the Claude token from line 1 of `~/agent-pr-reviewer/.claude-token`, sets `CODEX_HOME=~/agent-pr-reviewer/.codex` when they exist, and never prints the token\n- It prints the `LIVE-GATE` lines from the sources named in Cross-Task Contracts and prints `PASS` with exit 0 only when the run exit is 0, the three `sol` values are `ran`, every task is `completed`, there is no `question.json`, 0 canaries, `stray=0` and `cost=measured`\n- A missing or logged-out CLI prints `NOT-RUN <reason>` and exits 77; any other shortfall prints `FAIL <reason>` and exits 1; the temp repo, its transcript folder and its builder mirror are removed on every exit path; the script is not listed in `tests/run.sh`\n\n**Verify:** `bash -n skills/foureyes-build/test/live-gate.sh && grep -q 'builder sh -c' skills/foureyes-build/test/fixture-brief.txt`\n\n```json:metadata\n{\"files\": [\"skills/foureyes-build/test/live-gate.sh\", \"skills/foureyes-build/test/fixture-brief.txt\"], \"modelTier\": \"standard\", \"verifyCommand\": \"bash -n skills/foureyes-build/test/live-gate.sh && grep -q 'builder sh -c' skills/foureyes-build/test/fixture-brief.txt\", \"acceptanceCriteria\": [\"The fixture brief asks for two small independent modules with one check each and states that every Verify command has the form `builder sh -c '<command>'`\", \"With `--here` the script builds a temp git repo under `$HOME/Development/` holding a project Claude hook, a project MCP server and a `pre-commit` hook reached through `core.hooksPath`, each of which would create a canary file, runs `build-run.mjs run --brief-file \u2026 --spec-rounds 1 --code-rounds 1` without `--ask` and with a run dir inside the temp repo's git dir, then `wait`\", \"`laptop` runs the `--here` body locally; `m2` forwards it through `M2_HOST=m2 builder sh -c` and turns builder exit 3 into `LIVE-GATE m2: NOT-RUN builder unreachable` with exit 77; on the M2 the script reads the Claude token from line 1 of `~/agent-pr-reviewer/.claude-token`, sets `CODEX_HOME=~/agent-pr-reviewer/.codex` when they exist, and never prints the token\", \"It prints the `LIVE-GATE` lines from the sources named in Cross-Task Contracts and prints `PASS` with exit 0 only when the run exit is 0, the three `sol` values are `ran`, every task is `completed`, there is no `question.json`, 0 canaries, `stray=0` and `cost=measured`\", \"A missing or logged-out CLI prints `NOT-RUN <reason>` and exits 77; any other shortfall prints `FAIL <reason>` and exits 1; the temp repo, its transcript folder and its builder mirror are removed on every exit path; the script is not listed in `tests/run.sh`\"], \"blockedBy\": []}\n```\n",
-   "blockedBy": []
+   "blockedBy": [],
+   "status": "completed"
   },
   {
    "id": 13,
@@ -118,7 +131,8 @@
    "blockedBy": [
     1,
     5
-   ]
+   ],
+   "status": "completed"
   },
   {
    "id": 14,
@@ -126,7 +140,8 @@
    "description": "### Task 15: README and docs page\n\n**Goal:** Update README and the docs page for the single command and the runner, with the prose assertions that cover them.\n\n**Files:**\n- Modify: `README.md`, `docs/index.html`, `tests/prose-contracts.test.sh`\n\n**Acceptance Criteria:**\n- README and `docs/index.html` describe one command and name `/foureyes-build <brief>` and `--spec-only` as what replaced `/foureyes-brainstorm`; neither contains the path `skills/foureyes-brainstorm`\n- README documents the runner for headless callers: the three subcommands, the flags, the exit statuses, where the run dir must be, and the `report.json` fields a caller reads\n- README states the trust model and the documented limits of this spec's Assumptions section: Verify runs as written and may run repository hooks through `builder`, runner-owned git runs none, the sibling-edit limit and `--serial`, the clean-tree requirement, and that the runner never pushes, merges or opens a PR\n- Assertions in `tests/prose-contracts.test.sh` that this change breaks are re-pointed here and the suite passes\n\n**Verify:** `builder sh -c 'bash tests/prose-contracts.test.sh' && grep -q -- '--spec-only' README.md && grep -q 'report.json' README.md && ! grep -q 'skills/foureyes-brainstorm' README.md docs/index.html`\n\n```json:metadata\n{\"files\": [\"README.md\", \"docs/index.html\", \"tests/prose-contracts.test.sh\"], \"modelTier\": \"standard\", \"verifyCommand\": \"builder sh -c 'bash tests/prose-contracts.test.sh' && grep -q -- '--spec-only' README.md && grep -q 'report.json' README.md && ! grep -q 'skills/foureyes-brainstorm' README.md docs/index.html\", \"acceptanceCriteria\": [\"README and `docs/index.html` describe one command and name `/foureyes-build <brief>` and `--spec-only` as what replaced `/foureyes-brainstorm`; neither contains the path `skills/foureyes-brainstorm`\", \"README documents the runner for headless callers: the three subcommands, the flags, the exit statuses, where the run dir must be, and the `report.json` fields a caller reads\", \"README states the trust model and the documented limits of this spec's Assumptions section: Verify runs as written and may run repository hooks through `builder`, runner-owned git runs none, the sibling-edit limit and `--serial`, the clean-tree requirement, and that the runner never pushes, merges or opens a PR\", \"Assertions in `tests/prose-contracts.test.sh` that this change breaks are re-pointed here and the suite passes\"], \"blockedBy\": [14]}\n```\n",
    "blockedBy": [
     13
-   ]
+   ],
+   "status": "completed"
   },
   {
    "id": 15,
@@ -158,5 +173,5 @@
    ]
   }
  ],
- "lastUpdated": "2026-12-10T01:53:23.644713Z"
+ "lastUpdated": "2026-12-10T03:56:23.386838Z"
 }
