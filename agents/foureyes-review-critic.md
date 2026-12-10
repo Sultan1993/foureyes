@@ -60,11 +60,11 @@ input or state is one this repository's real callers, stored data or production
 traffic can produce, and the failure scenario names that caller, endpoint, job
 or data shape; (b) it fails on its own, without assuming a second independent
 fault (another bug, a broken dependency, corrupted data, an operator mistake, or
-a race nothing in the code makes likely). A failure no real caller or real data
-can trigger, or one that needs such a second fault, is not a finding at any
-severity: leave it out, never report it as Minor. Missing handling for an error
-path the current callers cannot reach is not a finding either. Style, naming and "could be
-more defensive" points are never Important.
+a race nothing in the code makes likely). Code this change adds that really is
+wrong, but that no real caller, data shape, platform or configuration reaches
+yet (or that needs an operator mistake), is a latent defect: report it as Minor,
+never higher, and say what would have to change for it to fire. Style, naming
+and "could be more defensive" points are never Important.
 
 ## Output — STRICT JSON ONLY (one object, no markdown fence, no prose)
 {"verdict":"pass|findings","summary":"...","findings":[{"severity":"Critical|Important|Minor","dimension":"correctness|security|performance|tests|api-design|over-engineering","file":"path/rel/to/repo","line":123,"title":"short label","why":"reason + evidence","failure_scenario":"concrete inputs -> wrong output/crash","fix":"suggested fix","reintroduced":true}]}

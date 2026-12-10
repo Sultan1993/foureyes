@@ -77,7 +77,7 @@ function fixture({ tasks = [{ files: ['a1.txt'] }], script = {}, opts = {}, sol 
   sh(wt, 'commit', '-q', '-am', 'mirror'); ctx.state.headSha = sh(wt, 'rev-parse', 'HEAD');
   const n = (k) => (existsSync(join(dir, 'n.log')) ? readFileSync(join(dir, 'n.log'), 'utf8').split('\n').filter((l) => l === k).length : 0);
   return {
-    wt, ctx, n, head: () => sh(wt, 'rev-parse', 'HEAD'),
+    wt, ctx, n, calls: fk.calls, head: () => sh(wt, 'rev-parse', 'HEAD'),
     trail: () => (sh(wt, 'log', '--reverse', '--format=%B').match(/^Foureyes-Step: rid1 .*$/gm) ?? []).map((l) => l.replace('Foureyes-Step: rid1 ', '')),
     report: () => JSON.parse(readFileSync(join(ctx.runDir, 'report.json'), 'utf8')),
     md: () => readFileSync(join(ctx.runDir, 'report.md'), 'utf8'),
@@ -142,6 +142,27 @@ test('a refuted finding is logged rejected and never reaches the fixer; a surviv
   assert.deepEqual(fx.trail().filter((s) => s.startsWith('code-seam')), ['code-seam - 1', 'code-seam - 2']);
   assert.equal(sh(fx.wt, 'show', '--name-only', '--format=', sh(fx.wt, 'rev-parse', 'HEAD~1')).split('\n').sort().join(','), 'a1.txt,docs/spec-critique.md');
   assert.equal(fx.report().exit, 0);
+  fx.ctx.close();
+});
+
+test('a finding the fact-check confirms as Minor (latent) is logged open at Minor, never reaches the fixer and never blocks', async () => {
+  const fx = fixture({
+    script: {
+      codex: [verdict(['Critical', 'a1 has no caller yet'], ['Important', 'a1 is odd']), verdict()],
+      refute: [{ when: 'a1 has no caller yet', out: { refuted: false, confirmed: true, reason: 'real, but nothing calls it yet', severity: 'Minor' } }],
+      fix: [{ out: { status: 'DONE', summary: 's', concerns: [], dispositions: [{ finding: 2, disposition: 'fixed', note: 'n' }] }, writes: [{ path: 'a1.txt', content: 'fixed\n' }] }],
+    },
+  });
+  await m.closePhase(fx.ctx);
+  assert.equal(fx.n('fix'), 1);
+  const fixInput = fx.calls().find((c) => c.name === 'claude' && /^# Code seam fix/.test(c.stdin)).stdin;
+  assert.doesNotMatch(fixInput, /no caller yet/);
+  assert.match(fixInput, /a1 is odd/);
+  const log = fx.read('docs/spec-critique.md');
+  assert.match(log, /- \[Minor\] open — a1 has no caller yet/);
+  assert.match(log, /- \[Important\] fixed — a1 is odd/);
+  assert.equal(fx.report().exit, 0);
+  assert.ok(fx.report().open.some((o) => o.kind === 'code-seam' && /no caller yet/.test(o.text)));
   fx.ctx.close();
 });
 
