@@ -13,11 +13,13 @@
 //   history  — ~/.claude/projects/**.jsonl: every subagent dispatch, its model
 //              parameter, and its wall clock from timestamp deltas
 //
-// The history source exists because a subagent's own transcript is NOT recorded
-// (isSidechain is absent everywhere), so dispatch parameters and elapsed time are
-// the only view there is into what actually ran. It is also the only thing that
-// can catch the coordinator improvising past a skill's prose — no prose test
-// reaches that.
+// The history source exists because a dispatch's parameters and elapsed time show
+// what actually ran. It is also the only thing that can catch the coordinator
+// improvising past a skill's prose — no prose test reaches that.
+//
+// Cost mode: --cost --project <transcript folder> [--session <id>] [--from <iso>]
+//   [--to <iso>] [--json] sums message.usage per actual model over the folder's
+//   transcripts and their <session>/subagents/ transcripts (summariseCost).
 import { readFileSync, readdirSync, statSync, createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { execFileSync } from 'node:child_process';
@@ -75,10 +77,10 @@ export function summarisePlans(files) {
     let j; try { j = JSON.parse(readFileSync(f, 'utf8')); } catch { continue; }
     const ts = parseTasks(j);
     if (!ts.length) continue;
-    const { waves } = computeWaves(ts);
+    const { waves, problems: waveProblems } = computeWaves(ts);
     for (const w of waves) widths.push(w.length);
     tasksPer.push(ts.length);
-    for (const p of detectProblems(ts, waves)) problems[p.kind] = (problems[p.kind] || 0) + 1;
+    for (const p of [...detectProblems(ts, waves), ...waveProblems.filter((q) => q.kind === 'file-overlap')]) problems[p.kind] = (problems[p.kind] || 0) + 1;
     for (const t of ts) {
       tasks++;
       const tier = t.fence?.modelTier || '(none)';
@@ -138,6 +140,58 @@ export async function summariseHistory(root) {
     }
   }
   return { dispatches, byType, misroute, sessions };
+}
+
+// ----------------------------------------------------------------- cost ------
+function* jsonlFiles(dir, rel = '') {
+  let ents; try { ents = readdirSync(join(dir, rel), { withFileTypes: true }); } catch { return; }
+  for (const e of ents) {
+    const r = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isDirectory()) yield* jsonlFiles(dir, r);
+    else if (e.name.endsWith('.jsonl')) yield r;
+  }
+}
+
+// Sums usage over a project's transcript folder: the last record of each
+// message.id, per actual message.model. A session is a top-level file or folder name.
+export async function summariseCost(project, { session, from, to } = {}) {
+  const lo = from ? Date.parse(from) : -Infinity, hi = to ? Date.parse(to) : Infinity;
+  const msgs = new Map(), sessions = new Set(), codex = new Set();
+  let first = Infinity, last = -Infinity, anon = 0;
+  for (const rel of jsonlFiles(project)) {
+    const sid = rel.split('/')[0].replace(/\.jsonl$/, '');
+    if (session && sid !== session) continue;
+    const rl = createInterface({ input: createReadStream(join(project, rel)), crlfDelay: Infinity });
+    for await (const line of rl) {
+      if (!line) continue;
+      let o; try { o = JSON.parse(line); } catch { continue; }
+      const t = Date.parse(o.timestamp);
+      if (Number.isNaN(t) ? (lo !== -Infinity || hi !== Infinity) : (t < lo || t > hi)) continue;
+      const m = o.message;
+      for (const b of Array.isArray(m?.content) ? m.content : [])
+        if (b.type === 'tool_use' && typeof b.input?.command === 'string' && b.input.command.includes('codex-critic.sh')) codex.add(b.id ?? `${rel}:${codex.size}`);
+      if (!m?.usage) continue;
+      msgs.set(m.id ?? `anon-${anon++}`, { model: m.model || '(unknown)', u: m.usage });
+      sessions.add(sid);
+      if (!Number.isNaN(t)) { first = Math.min(first, t); last = Math.max(last, t); }
+    }
+  }
+  const models = {};
+  for (const { model, u } of msgs.values()) {
+    const x = (models[model] ||= { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, messages: 0 });
+    x.input += u.input_tokens || 0; x.output += u.output_tokens || 0;
+    x.cacheRead += u.cache_read_input_tokens || 0; x.cacheWrite += u.cache_creation_input_tokens || 0;
+    x.messages++;
+  }
+  return { wallSecs: last >= first ? Math.round((last - first) / 1000) : 0, sessions: sessions.size, models, codexCalls: codex.size, empty: msgs.size === 0 };
+}
+
+function reportCost(c) {
+  console.log(`\n═══ COST — ${c.sessions} sessions, wall clock ${dur(c.wallSecs)}, ${c.codexCalls} codex-critic.sh calls ═══\n`);
+  if (c.empty) return console.log('No usage record found.\n');
+  console.log(`${pad('model', 32)}${lpad('msgs', 7)}${lpad('input', 11)}${lpad('output', 11)}${lpad('cacheRead', 13)}${lpad('cacheWrite', 12)}`);
+  for (const [k, v] of Object.entries(c.models)) console.log(`${pad(k, 32)}${lpad(v.messages, 7)}${lpad(v.input, 11)}${lpad(v.output, 11)}${lpad(v.cacheRead, 13)}${lpad(v.cacheWrite, 12)}`);
+  console.log();
 }
 
 // ------------------------------------------------------- investigations ------
@@ -349,6 +403,14 @@ function reportHistory(h) {
 }
 
 async function main(argv) {
+  if (argv.includes('--cost')) {
+    const opt = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
+    const project = opt('--project');
+    if (!project) { console.error('--cost needs --project <transcript folder>'); process.exit(2); }
+    const c = await summariseCost(project, { session: opt('--session'), from: opt('--from'), to: opt('--to') });
+    if (argv.includes('--json')) console.log(JSON.stringify(c)); else reportCost(c);
+    return;
+  }
   const args = argv.filter((a) => !a.startsWith('--'));
   const roots = args.length ? args : ['.'];
   if (argv.includes('--json')) {

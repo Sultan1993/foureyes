@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { summarisePlans, summariseHistory, summariseInvestigations, median, classify, CODEX_ONLY, touchedNear, reviewRecords, summariseReviews, reportReviews } from './pipeline-stats.mjs';
+import { summarisePlans, summariseCost, summariseHistory, summariseInvestigations, median, classify, CODEX_ONLY, touchedNear, reviewRecords, summariseReviews, reportReviews } from './pipeline-stats.mjs';
 import { execFileSync } from 'node:child_process';
 
 const fence = (o) => '```json:metadata\n' + JSON.stringify(o) + '\n```';
@@ -261,4 +261,65 @@ test('prior records are reported as their own kind', () => {
   try { reportReviews(s); } finally { console.log = log; }
   const rows = lines.map((l) => l.split(/\s+/)[0]);
   assert.ok(rows.indexOf('prior') > rows.indexOf('refuted') && rows.includes('refuted'));
+});
+
+// ---- cost ----
+const us = (i, o, r, w) => ({ input_tokens: i, output_tokens: o, cache_read_input_tokens: r, cache_creation_input_tokens: w });
+const asst = (id, model, ts, usage, content = []) => ({ timestamp: ts, message: { id, model, usage, content } });
+const costDir = (files) => {
+  const root = mkdtempSync(join(tmpdir(), 'cost-'));
+  for (const [rel, recs] of Object.entries(files)) {
+    mkdirSync(join(root, rel, '..'), { recursive: true });
+    writeFileSync(join(root, rel), recs.map((r) => JSON.stringify(r)).join('\n'));
+  }
+  return root;
+};
+const codexUse = (id, command) => ({ timestamp: '2026-12-10T10:00:30Z', message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] } });
+
+test('cost sums the last record per message id, per model, over sessions and subagents', async () => {
+  const root = costDir({
+    's1.jsonl': [
+      asst('m1', 'opus', '2026-12-10T10:00:00Z', us(1, 2, 3, 4)),
+      asst('m1', 'opus', '2026-12-10T10:00:05Z', us(10, 20, 30, 40)),
+      codexUse('c1', 'scripts/codex-critic.sh approach brief.txt'),
+    ],
+    's1/subagents/a.jsonl': [asst('m2', 'sonnet', '2026-12-10T10:01:00Z', us(5, 6, 7, 8)), codexUse('c2', 'bash codex-critic.sh code')],
+    's2.jsonl': [asst('m3', 'opus', '2026-12-10T10:02:00Z', us(1, 1, 1, 1))], // a failed attempt's partial usage
+  });
+  const c = await summariseCost(root);
+  assert.deepEqual(c.models.opus, { input: 11, output: 21, cacheRead: 31, cacheWrite: 41, messages: 2 });
+  assert.deepEqual(c.models.sonnet, { input: 5, output: 6, cacheRead: 7, cacheWrite: 8, messages: 1 });
+  assert.equal(c.sessions, 2);
+  assert.equal(c.wallSecs, 120);
+  assert.equal(c.codexCalls, 2);
+  assert.equal(c.empty, false);
+});
+
+test('cost --session and --from/--to narrow the sum', async () => {
+  const root = costDir({
+    's1.jsonl': [asst('m1', 'opus', '2026-12-10T10:00:00Z', us(1, 0, 0, 0)), asst('m4', 'opus', '2026-12-10T11:00:00Z', us(100, 0, 0, 0))],
+    's1/subagents/a.jsonl': [asst('m2', 'sonnet', '2026-12-10T10:01:00Z', us(5, 0, 0, 0))],
+    's2.jsonl': [asst('m3', 'opus', '2026-12-10T10:02:00Z', us(1000, 0, 0, 0))],
+  });
+  const one = await summariseCost(root, { session: 's1' });
+  assert.equal(one.models.opus.input, 101);
+  assert.equal(one.models.sonnet.input, 5);
+  assert.equal(one.sessions, 1);
+  const win = await summariseCost(root, { session: 's1', to: '2026-12-10T10:30:00Z' });
+  assert.equal(win.models.opus.input, 1);
+  assert.equal(win.wallSecs, 60);
+});
+
+test('cost: a folder with no usage record is empty, and --json prints the contract object', async () => {
+  const root = costDir({ 's1.jsonl': [{ timestamp: '2026-12-10T10:00:00Z', message: { content: [] } }] });
+  assert.deepEqual(await summariseCost(root), { wallSecs: 0, sessions: 0, models: {}, codexCalls: 0, empty: true });
+  const out = JSON.parse(execFileSync('node', [new URL('./pipeline-stats.mjs', import.meta.url).pathname, '--cost', '--project', root, '--json'], { encoding: 'utf8' }));
+  assert.equal(out.empty, true);
+});
+
+test('file-overlap from computeWaves is counted and the wave widths are file-aware', () => {
+  const t = (id) => ({ id, subject: 's', blockedBy: [], description: fence({ files: ['same.js'], modelTier: 'standard', verifyCommand: 'x', acceptanceCriteria: ['c'] }) });
+  const s = summarisePlans([planFile([t(0), t(1)])]);
+  assert.equal(s.problems['file-overlap'], 1);
+  assert.deepEqual(s.widths, [1, 1]);
 });
