@@ -1,3 +1,202 @@
-export function runBuild() { throw new Error('not implemented'); }
-export function resumeBuild() { throw new Error('not implemented'); }
-export function waitRun() { throw new Error('not implemented'); }
+#!/usr/bin/env node
+// build-run.mjs — the foureyes-build CLI: run, resume, wait. It sequences the stages (spec, execution, close)
+// over one Ctx; every stage is re-entrant, so `resume` is the same pipeline on a reloaded run.
+import { copyFileSync, existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { BuildError, EXIT, loadRun, openRun } from './build-core.mjs';
+import { TOPIC_RE } from './build-plan.mjs';
+import { exitOf, renderReport } from './build-exec.mjs';
+import { specPhase } from './build-stage-spec.mjs';
+import { execPhase } from './build-stage-exec.mjs';
+import { closePhase } from './build-stage-close.mjs';
+
+const USAGE = `usage:
+  build-run.mjs run    --worktree <abs> --run-dir <abs> (--brief-file <path> | --spec <path>)
+                       [--ask approach] [--spec-only] [--skip-critics] [--serial]
+                       [--spec-rounds <1-5>] [--code-rounds <1|2>] [--barrier <cmd>] [--barrier-output <path>]...
+                       [--topic <slug>] [--branch <name>] [--commit-prefix <text>] [--trailer <Key: value>]...
+                       [--deadline-min <n>] [--verify-timeout-min <n>]
+  build-run.mjs resume --run-dir <abs> [--answer-file <path>]
+  build-run.mjs wait   --run-dir <abs> [--timeout <seconds>]`;
+
+class Usage extends Error {}
+
+// flag → [key, kind]; kind is path | str | list | bool | approach | trailer | topic | pos | [lo, hi] (integers)
+const RUN_DIR = ['runDir', 'path'];
+const FLAGS = {
+  run: {
+    '--worktree': ['worktree', 'path'], '--run-dir': RUN_DIR, '--brief-file': ['briefFile', 'path'], '--spec': ['spec', 'path'],
+    '--ask': ['ask', 'approach'], '--spec-only': ['specOnly', 'bool'], '--skip-critics': ['skipCritics', 'bool'], '--serial': ['serial', 'bool'],
+    '--spec-rounds': ['specRounds', [1, 5]], '--code-rounds': ['codeRounds', [1, 2]], '--barrier': ['barrier', 'str'],
+    '--barrier-output': ['barrierOutput', 'list'], '--topic': ['topic', 'topic'], '--branch': ['branch', 'str'],
+    '--commit-prefix': ['commitPrefix', 'str'], '--trailer': ['trailers', 'trailer'], '--deadline-min': ['deadlineMin', 'pos'],
+    '--verify-timeout-min': ['verifyTimeoutMin', 'pos'],
+  },
+  resume: { '--run-dir': RUN_DIR, '--answer-file': ['answerFile', 'path'] },
+  wait: { '--run-dir': RUN_DIR, '--timeout': ['timeout', [0, 86400]] },
+};
+
+export function parseArgs(cmd, argv) {
+  const table = FLAGS[cmd];
+  if (!table) throw new Usage(`unknown command ${cmd ?? ''}`);
+  const o = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const flag = table[argv[i]];
+    if (!flag) throw new Usage(`unknown argument ${argv[i]}`);
+    const [key, kind] = flag;
+    if (kind === 'bool') { o[key] = true; continue; }
+    const v = argv[i += 1];
+    if (v === undefined || v.startsWith('--')) throw new Usage(`${argv[i - 1]} needs a value`);
+    const bad = (why) => { throw new Usage(`${argv[i - 1]}: ${why}`); };
+    if (Array.isArray(kind)) {
+      if (!/^\d+$/.test(v) || +v < kind[0] || +v > kind[1]) bad(`must be an integer from ${kind[0]} to ${kind[1]}`);
+      o[key] = +v;
+    } else if (kind === 'pos') {
+      if (!/^\d+(\.\d+)?$/.test(v) || !(+v > 0)) bad('must be a positive number');
+      o[key] = +v;
+    } else if (kind === 'approach') {
+      if (v !== 'approach') bad('must be approach');
+      o[key] = v;
+    } else if (kind === 'topic') {
+      if (!TOPIC_RE.test(v)) bad('must be a lowercase slug');
+      o[key] = v;
+    } else if (kind === 'trailer') {
+      if (!/^[A-Za-z][\w-]*: \S/.test(v)) bad('must look like "Key: value"');
+      (o[key] ??= []).push(v);
+    } else if (kind === 'list') (o[key] ??= []).push(v);
+    else o[key] = kind === 'path' ? resolve(v) : v;
+  }
+  if (!o.runDir) throw new Usage('--run-dir is required');
+  if (cmd === 'run') {
+    if (!o.worktree) throw new Usage('--worktree is required');
+    if (!o.briefFile === !o.spec) throw new Usage('exactly one of --brief-file and --spec is required');
+  }
+  return o;
+}
+
+// ---- the pipeline ----
+const readJson = (p) => JSON.parse(readFileSync(p, 'utf8'));
+const now = () => new Date().toISOString();
+const settled = (state) => ['failed', 'partial', 'paused'].includes(state.status);
+
+// --spec-only: nothing ran, so no verification and no Sol code seam is owed.
+function specOnlyReport(ctx) {
+  const { state } = ctx;
+  state.status = 'spec-only';
+  state.sol.code = 'not-required';
+  state.exit = exitOf(state);
+  state.endedAt = now();
+  const { md, json } = renderReport(state);
+  ctx.write('report.md', md);
+  ctx.write('report.json', `${JSON.stringify(json, null, 2)}\n`);
+  ctx.save();
+}
+
+async function pipeline(ctx) {
+  const { state } = ctx;
+  if (await specPhase(ctx) !== 'continue') return; // paused, failed, or interrupted (status still running)
+  if (ctx.opts.specOnly) return specOnlyReport(ctx);
+  if (await execPhase(ctx) === 'stop' && !settled(state)) return; // interrupted
+  await closePhase(ctx); // on failed/partial it skips the seam and still writes the report
+}
+
+// Runs the pipeline on an opened or loaded ctx and returns the process exit code.
+async function drive(ctx) {
+  const { state } = ctx;
+  const stop = () => ctx.stop();
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+  try {
+    await pipeline(ctx);
+  } catch (e) {
+    ctx.log(`runner error: ${e.stack ?? e}`);
+    if (!(e instanceof BuildError)) throw e; // state stays `running`: a later resume can go on
+    Object.assign(state, { status: e.exit === EXIT.partial ? 'partial' : 'failed', reason: e.reason, reasonDetail: e.message, exit: e.exit, endedAt: now() });
+    ctx.save();
+    if (state.specDone) {
+      try { await closePhase(ctx); } catch (x) { ctx.log(`report after ${e.reason} failed: ${x.message}`); }
+    }
+  } finally {
+    process.off('SIGINT', stop);
+    process.off('SIGTERM', stop);
+    ctx.close();
+  }
+  return summary(state, ctx.runDir);
+}
+
+const summary = (state, runDir) => ({
+  status: state.status === 'running' ? 'interrupted' : state.status,
+  exit: state.status === 'running' ? EXIT.failed : state.exit ?? exitOf(state),
+  report: existsSync(join(runDir, 'report.md')) ? join(runDir, 'report.md') : null,
+});
+
+const refused = (e) => { process.stderr.write(`${e.reason ?? 'error'}: ${e.message}\n`); return { status: 'failed', exit: e.exit ?? EXIT.failed, report: null }; };
+
+export async function runBuild(opts) {
+  let ctx;
+  try { ctx = openRun(opts); } catch (e) { if (e instanceof BuildError) return refused(e); throw e; }
+  return drive(ctx);
+}
+
+export async function resumeBuild(runDir, opts = {}) {
+  const dir = resolve(runDir);
+  let raw;
+  try { raw = readJson(join(dir, 'run.json')); } catch { return refused(new BuildError('no-run', `no run.json in ${dir}`)); }
+  if (raw.status === 'paused') {
+    if (opts.answerFile) {
+      try { readJson(opts.answerFile); } catch { return refused(new BuildError('bad-answer', `${opts.answerFile} is not readable JSON`)); }
+      copyFileSync(opts.answerFile, join(dir, 'answer.json'));
+    } else if (!existsSync(join(dir, 'answer.json'))) return refused(new BuildError('answer-needed', 'a paused run needs --answer-file'));
+  } else if (raw.status !== 'running') return summary(raw, dir); // nothing to resume
+  let ctx;
+  try { ctx = loadRun(dir, { env: opts.env }); } catch (e) {
+    if (!(e instanceof BuildError)) throw e;
+    // the run stays resumable (move back to the branch, then resume); the reason is for the coordinator
+    if (e.reason !== 'run-locked') writeFileSync(join(dir, 'run.json'), JSON.stringify({ ...raw, reason: e.reason, reasonDetail: e.message }, null, 2));
+    return refused(e);
+  }
+  Object.assign(ctx.state, { exit: null, reason: null, reasonDetail: null });
+  return drive(ctx);
+}
+
+// ---- wait ----
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export async function waitRun(runDir, timeoutMs) {
+  const dir = resolve(runDir);
+  const read = () => { try { return readJson(join(dir, 'run.json')); } catch { return null; } };
+  const t0 = Date.now();
+  let seen = false;
+  for (;;) {
+    let s = read();
+    if (s) {
+      seen = true;
+      // a runner that exits writes its final state first, so look again before calling it dead
+      if (s.status === 'running' && !alive(s.pid)) s = read() ?? s;
+      if (s.status === 'running' && !alive(s.pid)) return { status: 'failed', exit: EXIT.failed, report: summary(s, dir).report, reason: 'runner-died' };
+      if (s.status !== 'running') return summary(s, dir);
+    }
+    if (Date.now() - t0 >= timeoutMs) return seen ? { status: 'running', exit: EXIT.running, report: null } : { status: 'failed', exit: EXIT.failed, report: null };
+    await sleep(250);
+  }
+}
+
+// ---- main ----
+async function main(argv) {
+  const [cmd, ...rest] = argv;
+  let o;
+  try { o = parseArgs(cmd, rest); } catch (e) {
+    if (!(e instanceof Usage)) throw e;
+    process.stderr.write(`${e.message}\n${USAGE}\n`);
+    return EXIT.failed;
+  }
+  const r = cmd === 'run' ? await runBuild(o) : cmd === 'resume' ? await resumeBuild(o.runDir, o) : await waitRun(o.runDir, (o.timeout ?? 540) * 1000);
+  process.stdout.write(`RUN: ${r.status} exit=${r.exit} report=${r.report ?? '-'}\n`);
+  return r.exit;
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  main(process.argv.slice(2)).then((code) => process.exit(code), (e) => { process.stderr.write(`${e.stack ?? e}\n`); process.exit(EXIT.failed); });
+}
