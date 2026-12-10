@@ -26,8 +26,8 @@ ok()   { PASS=$((PASS+1)); echo "  ok  - $1"; }
 bad()  { FAIL=$((FAIL+1)); echo "  FAIL - $1"; }
 check(){ if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 
-BS="$SK/foureyes-brainstorm/SKILL.md"
 BD="$SK/foureyes-build/SKILL.md"
+BL="$SK/foureyes-build/lib"   # the runner: most of what the old build and brainstorm prose said is code here now
 RV="$SK/foureyes-review/SKILL.md"
 IV="$SK/foureyes-investigate/SKILL.md"
 
@@ -62,20 +62,18 @@ done
 echo "--- doc seams stay round-budgeted ---"
 # A seam that forgets CODEX_CRITIC_ROUND runs unbudgeted: the wrapper defaults to
 # round 1 forever, and drafter<->critic never converges.
-for m in spec; do
-  check "4 brainstorm '$m' seam passes CODEX_CRITIC_ROUND" \
-    'grep -B3 "\"\$WRAP\" '"$m"'" "$BS" | grep -q "CODEX_CRITIC_ROUND="'
-done
-check "4 build code seam passes CODEX_CRITIC_ROUND" \
-  'grep -B3 "\"\$WRAP\" code" "$BD" | grep -q "CODEX_CRITIC_ROUND="'
-# approach is a one-shot proposer, NOT a seam — a round would budget it away.
-check "4 approach seam passes NO round" \
-  '! grep -B3 "\"\$WRAP\" approach" "$BS" | grep -q "CODEX_CRITIC_ROUND="'
+# The runner makes every wrapper call (codexCall in build-core.mjs): a seam call
+# carries its round and the budget. approach is a one-shot proposer, NOT a seam —
+# a round would budget it away, so the variables are set only when a round is given.
+check "4 the runner passes the round and the budget only on a seam call" \
+  'grep -q "round ? { CODEX_CRITIC_ROUND: String(round)" "$BL/build-core.mjs"'
+check "4 the build skill calls no wrapper and buys no round" \
+  '! grep -q "\"\$WRAP\"\|CODEX_CRITIC_ROUND=" "$BD" && has "$BD" "you never buy another round"'
 
 echo "--- every wrapper call site carries the timeout ---"
 # Measured: real Codex calls run ~5 min. The Bash default is 120s, and a timeout
 # arrives with no VERDICT and no GATE line — indistinguishable from a failed critic.
-for f in "$BS" "$BD" "$RV" "$IV"; do
+for f in "$BD" "$RV" "$IV"; do
   check "5 $(basename "$(dirname "$f")") states timeout: 600000" \
     'grep -q "600000" "$f"'
 done
@@ -94,8 +92,7 @@ done
 echo "--- Fable authors, and only Fable ---"
 check "7a drafter pins model: fable" \
   'grep -q "^model: fable" "$AG/foureyes-drafter.md"'
-check "7b brainstorm dispatches the drafter for spec and plan" \
-  '[ "$(grep -c "foureyes-drafter" "$BS")" -ge 2 ]'
+# 7b removed: build-stage-spec.mjs makes the drafter calls (proposal, draft, revision).
 # Frontmatter tools are what the READ role gets (Assignment A0, through
 # claudeArgs). For Assignment A the runner's writerArgs adds Edit and Write for
 # the spec file alone; a write tool here would hand A0 the whole worktree.
@@ -109,18 +106,12 @@ check "8a implementer forbids committing" \
   'grep -qi "never commit" "$AG/foureyes-implementer.md"'
 check "8b implementer forbids writing outside its files list" \
   'grep -qi "outside your assignment.s Files list" "$AG/foureyes-implementer.md"'
-check "8c build says the coordinator commits at the join" \
-  'grep -qi "implementers never commit" "$BD"'
+# 8c removed: ctx.commit in build-core.mjs makes every commit, path-scoped to the task's files.
 
 echo "--- verification gates produce no commit ---"
-# A task with files:[] verifies rather than builds. Without an explicit exemption,
-# E4's nonempty-commit rule forces every plan to invent an artifact for its gates,
-# and that invented file then contradicts the spec's file list. Found by running
-# the pipeline, not by reading it.
-check "11a build exempts empty-files tasks from the commit rule" \
-  'grep -q "files\` is \`\[\]\` is a verification gate" "$BD"'
-check "11b build still requires a commit for nonempty files" \
-  'grep -q "NONEMPTY \`files\` list" "$BD"'
+# A task with files:[] verifies rather than builds, so it has nothing to commit.
+# 11a, 11b removed: schedule() in build-exec.mjs treats files: [] as a gate, and
+# build-stage-exec.mjs fails a task whose listed files changed nothing.
 check "11c the drafter knows to emit files: \[\] for gates" \
   'grep -q "only VERIFIES declares" "$AG/foureyes-drafter.md"'
 
@@ -132,8 +123,9 @@ check "12a drafter may return 'Do not build this'" \
   'grep -q "Do not build this" "$AG/foureyes-drafter.md"'
 check "12b approach proposer may too" \
   'grep -q "Do not build this" "$AG/foureyes-approach-critic.md"'
-check "12c brainstorm handles it surviving alone" \
-  'grep -q "ONLY survivor\|ONLY entry" "$BS"'
+# The stop itself is the pick stage of build-stage-spec.mjs (exit 2 with the evidence).
+check "12c build tells the user when it is the only survivor" \
+  'has "$BD" "the only survivor is .Do not build this.: show the proposers. evidence"'
 # Both proposers' entries are pooled into one list; a field one template lacks
 # says who wrote the entry.
 check "12d both approach proposers emit the same template" \
@@ -145,65 +137,45 @@ echo "--- every doc/code seam records what became of its findings ---"
 # The ledger is the only instrument that can retire a seam. A seam that stops
 # logging goes silent, and its column in sol-ledger.mjs quietly reads as clean
 # rather than as absent — nothing else in the suite would notice.
-check "13a brainstorm defines the critique-log grammar" \
-  'grep -q "critique.md" "$BS" && grep -q "round <n>" "$BS"'
-check "13b build's code seam logs to the same file" \
-  'grep -q "critique.md" "$BD" && grep -q "## code · round" "$BD"'
-for d in fixed rejected intentional open; do
-  check "13c disposition '$d' is defined in brainstorm" \
-    'grep -q "\`'"$d"'\`" "$BS"'
-done
+check "13a the runner owns the critique-log grammar, one for both seams" \
+  'grep -q "^export function critiqueBlock(seam, round, " "$BL/build-plan.mjs" && grep -q "## \${seam} · round \${round} · " "$BL/build-plan.mjs"'
+# 13b removed: the code seam writes its block through the same critiqueBlock (build-stage-close.mjs).
+# 13c removed: okDispositions in build-plan.mjs validates the dispositions; 34f checks the drafter defines them.
 # Parsed as `- [Sev] <disposition> — <text>`, so the disposition MUST lead.
 # A trailing one is unparseable the moment a finding contains an em-dash.
 check "13d the log grammar puts the disposition before the em-dash" \
-  'grep -q "disposition> — <the finding" "$BS"'
-check "13e both skills resolve the ledger reader" \
-  'grep -q "sol-ledger.mjs" "$BS" && grep -q "sol-ledger.mjs" "$BD"'
+  'grep -q "\${f.disposition} — \${f.text" "$BL/build-plan.mjs"'
+# 13e removed: renderReport in build-exec.mjs writes the run's Sol section; the ledger skill resolves the reader (17b).
 check "13f the reader is on the deterministic suite list" \
   'grep -q "sol-ledger.test.mjs" "$HERE/run.sh"'
 
-echo "--- an uncritiqued spec asks, and never auto-runs brainstorm ---"
-# Step 0.5 offering to critique must stay an offer. Invoking brainstorm here
-# would make `foureyes-build <spec>` silently slower than the user asked for.
-check "14a build detects a spec with no spec-seam entry" \
-  'grep -q "Has Sol ever read this spec" "$BD" && grep -q "'"'"'^## spec '"'"'" "$BD"'
-check "14b it asks rather than deciding" \
-  'grep -A12 "Has Sol ever read this spec" "$BD" | grep -q "AskUserQuestion"'
-check "14c it never invokes brainstorm from that branch" \
-  'grep -A12 "Has Sol ever read this spec" "$BD" | grep -q "never invoke brainstorm"'
+echo "--- a handed-in spec is executed as written ---"
+# 14a-14c removed: the spec phase of build-stage-spec.mjs runs no spec seam on a
+# handed-in spec unless --spec-rounds is passed. The skill has to say so, or the
+# user believes Sol read a spec nobody critiqued.
+check "14 build says a handed-in spec is uncritiqued unless --spec-rounds is passed" \
+  'has "$BD" "executed as written, uncritiqued, unless this flag is passed"'
 
-echo "--- inline brainstorm hands back instead of stopping ---"
-# build invokes brainstorm with --continue and goes straight to execution. Step 5
-# used to be titled "Hard stop" with the --continue exception as its LAST bullet,
-# so the model read a whole section framed as stopping before reaching the one
-# line saying not to, and paused for HTML approval mid-build anyway. The mode has
-# to be decided BEFORE the report. 14e is the assertion that actually bites: it
-# fails the moment the branch drifts back below the report body.
-s5()  { sed -n '/^## Step 5/,$p' "$BS"; }
-s5n() { s5 | grep -n -i -e "$1" | head -1 | cut -d: -f1; }
-check "14d build invokes brainstorm with --continue" \
-  'grep -A2 "Invoke Skill .foureyes:foureyes-brainstorm" "$BD" | grep -q -e "--continue"'
-check "14e brainstorm picks the mode before writing the report" \
-  'a=$(s5n "--continue"); b=$(s5n "print the paths"); [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]'
-check "14f the --continue branch forbids asking" \
-  'has "$BS" "ask NOTHING"'
-check "14g standalone still stops" \
-  's5 | grep -qi "standalone.*STOP"'
+echo "--- there is no brainstorm skill; build's first phase is the runner's ---"
+# 14d-14g removed: build-run.mjs sequences the spec phase itself, so no skill
+# invokes another and no mode decides between stopping and handing back.
+check "14d the brainstorm skill is gone and no skill names it" \
+  '[ ! -e "$SK/foureyes-brainstorm" ] && ! grep -q "foureyes-brainstorm" "$SK"/*/SKILL.md'
 
 echo "--- transient failures retry, then degrade — never wait on the user ---"
 # The pipeline is left unattended. A timed-out Sol call used to be handed back as
 # "offer --skip-critics" — a question nobody was there to answer, so the run did
 # nothing. 16a is the rule; 16b is the assertion that bites: it fails the moment
 # a skill drifts back to offering the flag instead of retrying and continuing.
-for f in "$BS" "$BD" "$RV" "$IV"; do
+for f in "$BD" "$RV" "$IV"; do
   n=$(basename "$(dirname "$f")")
   check "16a $n carries the three-attempt retry rule" \
     'has "$f" "3 attempts in total"'
   check "16b $n never offers --skip-critics as a timeout response" \
     '! has "$f" "offer .--skip-critics"'
 done
-check "16c build retries a silent implementer before calling it blocked" \
-  'grep -q "^| _no status_.*3 attempts in total" "$BD"'
+check "16c the runner retries a silent model call before giving it up" \
+  'grep -q "i <= ATTEMPTS" "$BL/build-core.mjs"'
 
 echo "--- run dirs never land in the worktree ---"
 # Both tools write run artifacts inside the git dir: this plugin ships no
@@ -215,14 +187,14 @@ check "15a review's run dir is under the shared git dir" \
   'grep -q "git rev-parse --path-format=absolute --git-common-dir)/foureyes-review" "$RV"'
 check "15b review no longer writes a bare worktree path" \
   '! grep -q "RUN=\"\.foureyes-review" "$RV"'
-check "15c build's run dir is under the git dir" \
-  'grep -q "<gitdir>/foureyes-build/" "$BD"'
+check "15c build's run dir is under the git dir, and the runner refuses one among the working files" \
+  'grep -q "git rev-parse --absolute-git-dir)/foureyes-build" "$BD" && grep -q "run-dir-inside-worktree" "$BL/build-core.mjs"'
 
 echo "--- --skip-critics states what it costs ---"
-# With Sol off, E5 is a Claude subagent reviewing Claude's work: nothing in the
-# run crosses model families, which is the entire premise of the plugin.
+# With Sol off, the per-task reviewer is Claude reviewing Claude's work: nothing in
+# the run crosses model families, which is the entire premise of the plugin.
 check "16 build says skip-critics leaves no cross-model check" \
-  'grep -q "nothing in the run crosses model families" "$BD"'
+  'has "$BD" "nothing in the run crosses model families"'
 
 echo "--- the ledger is reachable from the repos it reports on ---"
 # The logs are written into CONSUMER repos; the reader ships here. Without an
@@ -266,12 +238,10 @@ check "18c drafter must return a partial rather than nothing" \
 # that a killed call keeps nothing it had not yet written to the spec file.
 check "18d drafter knows the runner kills a call that runs too long" \
   'has "$DR" "kills the call that passes it" && ! grep -q "DRAFTER-STATS" "$DR"'
-check "18e brainstorm strips the stats line before writing" \
-  'grep -q "DRAFTER-STATS" "$BS"'
+# 18e removed: there is no stats line to strip; parseEnvelope in build-core.mjs reads the drafter's JSON answer.
+# 18f removed: CALL_TIMEOUT_MS and --deadline-min in build-core.mjs bound a call; no prose quotes a timing norm.
 # A plugin others install must not ship one deployment's numbers as if they were
-# universal. Where a norm is needed, point at the tool that computes theirs.
-check "18f brainstorm sources timing from the user's own history" \
-  'grep -q "pipeline-stats.mjs" "$BS" && grep -qi "Do not quote a number from this file" "$BS"'
+# universal.
 check "18g no invented per-run constants survive in the drafter" \
   '! grep -qE "capped at [0-9]+ tool calls|[0-9]+ network calls total|under ~?[0-9]+KB" "$DR"'
 
@@ -279,10 +249,8 @@ echo "--- a large drafter return is read from disk, never re-dispatched blind --
 # Measured over 90 drafter dispatches: 20 returns were too large and got spilled
 # to disk behind a 2KB preview, and one died on the 64k output-token ceiling
 # after 51 minutes. The drafter is the only subagent with this problem.
-check "21d brainstorm reads a spilled return instead of writing the preview" \
-  'grep -q "persisted-output" "$BS" && grep -qi "Read that path" "$BS"'
-check "21e brainstorm never re-dispatches an over-limit assignment unchanged" \
-  'grep -q "64000 output" "$BS" && grep -qi "do NOT.*re-dispatch" "$BS"'
+# 21d, 21e removed: the drafter writes the spec to SPEC_PATH itself (34e) and answers with a
+# small JSON status through writeCall in build-core.mjs, so no return can spill or overflow.
 check "21g the reader classifies spill and over-limit distinctly" \
   'grep -q "over-limit" "$PS" && grep -q "spilled" "$PS"'
 check "22j the token ceiling is read from the environment, not hardcoded" \
@@ -293,8 +261,8 @@ check "19a plan-viz declares the keys build actually reads" \
   'grep -q "export const FENCE_KEYS" "$SK/foureyes-build/lib/plan-viz.mjs"'
 check "19b it flags keys nothing reads" \
   'grep -q "unknown-key" "$SK/foureyes-build/lib/plan-viz.mjs"'
-check "19c build ignores such a field rather than acting on it" \
-  'grep -A3 "unknown-key" "$BD" | grep -qi "IGNORE the field"'
+check "19c the runner ignores such a field rather than stopping on it" \
+  'grep -q "^const FATAL = " "$BL/build-plan.mjs" && ! grep -A1 "^const FATAL = " "$BL/build-plan.mjs" | grep -q "unknown-key"'
 
 echo "--- the history reader guards what no prose test can ---"
 # A prose test greps skill text. It cannot see the coordinator dispatching a
@@ -371,8 +339,8 @@ check "27g no external routing file is honoured" \
   '! grep -q "model-routing.json" "$BD"'
 check "27h and none ships in the repo" \
   '! ls "$ROOT"/docs/*/model-routing.json >/dev/null 2>&1'
-check "27e build routes frontier to the frontier agent" \
-  'grep -q "foureyes-implementer-frontier" "$BD"'
+check "27e the runner routes frontier to the frontier agent" \
+  'grep -q "frontier: .*foureyes-implementer-frontier" "$BL/build-exec.mjs"'
 # Codex-only critics are never dispatched as Claude subagents and the wrapper
 # strips frontmatter — an effort pin there would imply they are dispatchable.
 for a in spec code approach investigate; do
@@ -562,15 +530,12 @@ check "29c the drafter carries no part/splice protocol" \
   '! grep -q "TASKS-PER-PART" "$AG/foureyes-drafter.md" && ! grep -q "DRAFT: part" "$AG/foureyes-drafter.md" && ! grep -q "REVISION: sections" "$AG/foureyes-drafter.md" && ! grep -q "CHANGED-TASKS" "$AG/foureyes-drafter.md"'
 check "29d the spec critic reviews contracts, scaffolding and coverage" \
   'has "$AG/foureyes-spec-critic.md" "Cross-Task Contracts" && has "$AG/foureyes-spec-critic.md" "scaffold" && has "$AG/foureyes-spec-critic.md" "coverage"'
-# Scoped to the sections that own the rule, so the check fails when E2 stops
-# forwarding a section or Step 0.5 downgrades has-steps to report-and-continue —
-# a whole-file grep passed on both mutations.
-e2()  { sed -n '/^\*\*E2 /,/^\*\*E3 /p' "$BD" | tr '\n' ' '; }
-s05() { sed -n '/^## Step 0.5/,/^## Step B/p' "$BD"; }
-check "29e build's E2 forwards contracts and constraints, not Steps" \
-  'e2 | grep -q "Cross-Task Contracts" && e2 | grep -q "Global Constraints" && ! e2 | grep -q "Verify / Steps"'
-check "29e2 build's Step 0.5 stops on has-steps" \
-  's05 | grep -q "has-steps.* STOP"'
+# The brief an implementer gets is composeBrief's, and a Steps field stops the run
+# in specProblems; both were skill prose (E2, Step 0.5) before the runner.
+check "29e the runner's brief forwards contracts and constraints" \
+  'grep -q "^export function composeBrief(" "$BL/build-exec.mjs" && grep -q "Global Constraints" "$BL/build-exec.mjs" && grep -q "Cross-Task Contracts" "$BL/build-exec.mjs"'
+check "29e2 the runner stops on has-steps" \
+  'grep -A1 "^const FATAL = " "$BL/build-plan.mjs" | grep -q ".has-steps."'
 for a in implementer implementer-frontier; do
   check "29f $a knows the Cross-Task Contracts and expects no Steps" \
     'has "$AG/foureyes-$a.md" "Cross-Task Contracts" && ! grep -q "Steps" "$AG/foureyes-$a.md"'
@@ -579,6 +544,90 @@ check "29g plan-viz exports no spliceTasks" \
   '! grep -q "spliceTasks" "$SK/foureyes-build/lib/plan-viz.mjs"'
 check "29h foureyes-plan-critic.md no longer exists" \
   '[ ! -f "$AG/foureyes-plan-critic.md" ]'
+
+echo "--- the build skill is a thin coordinator over the runner ---"
+# build-run.mjs sequences every stage. A skill that grows a step of its own again
+# (a dispatch, a wrapper call, a commit of the work) runs the stages twice or
+# around the runner's checks.
+HEADS="## Announce|## Inputs|## Step 0 — Classify the argument|## Step 1 — Start the runner|## Step 2 — Wait|## Step 3 — A paused run|## Step 4 — Finish|"
+check "35a the skill has the seven headings, and only them, in order" \
+  '[ "$(grep "^## " "$BD" | tr "\n" "|")" = "$HEADS" ]'
+check "35b it sequences no stage and edits no code" \
+  'has "$BD" "You sequence no stage and edit no code" && ! grep -q "subagent_type\|TaskCreate\|git add <" "$BD"'
+check "35c it classifies by artifact and hands the brief over verbatim, in a file" \
+  'grep -q "tasks.json sibling" "$BD" && grep -q -- "→ --spec <path>" "$BD" && grep -q -- "→ --brief-file <file>" "$BD" && has "$BD" "The brief is the user.s text, verbatim" && has "$BD" "ask the user nothing about it"'
+check "35d it starts the runner in the background with --ask approach" \
+  'grep -q "run_in_background: true" "$BD" && grep -q "^node \"<RUNNER>\" run --worktree \"<WORKTREE>\" --run-dir \"<RUN_DIR>\"" "$BD" && grep -q -- "--brief-file \"<BRIEF_FILE>\" --ask approach\$" "$BD" && has "$BD" "never by appending .&."'
+check "35e it passes a barrier only when the project names one" \
+  'has "$BD" "pass it as .--barrier" && has "$BD" "pass none and invent none"'
+check "35f it loops wait --timeout 540 until the status is not 75" \
+  'grep -q "^node \"<RUNNER>\" wait --run-dir \"<RUN_DIR>\" --timeout 540\$" "$BD" && has "$BD" "for as long as the exit status is 75"'
+for row in '75 | `running`' '5 | `paused`' '0 | `complete`' '3 | `single-model`' '4 | `partial`' '2 | `failed`' '0 or 3 | `spec-only`'; do
+  check "35g the skill maps '$row' to what the user hears" \
+    'grep -q "^| $row | [A-Z]" "$BD"'
+done
+check "35h exit 3 and 4 are never presented as a clean build" \
+  'has "$BD" "Never present it as a cross-model build" && has "$BD" "Never call it done"'
+# The pause protocol is pinned by the fixture files; a field the skill misnames
+# is an answer the runner rejects, with the user's choice already made.
+PF="$SK/foureyes-build/test/fixtures/pause"
+keys() { python3 -c "
+import json, sys
+def walk(x):
+    if isinstance(x, dict):
+        for k, v in x.items(): print(k); walk(v)
+    elif isinstance(x, list):
+        for v in x: walk(v)
+walk(json.load(open(sys.argv[1])))" "$1" | sort -u; }
+for f in question answer; do
+  for k in $(keys "$PF/$f.json"); do
+    check "35i the skill names the $f.json field '$k'" \
+      'grep -q "\"'"$k"'\": " "$BD"'
+  done
+done
+check "35j a paused run becomes ONE AskUserQuestion built from question.json" \
+  'has "$BD" "Build ONE .AskUserQuestion. call" && grep -q "question.json" "$BD" && grep -q "\`approach.options\`" "$BD" && grep -q "\`unknowns\[].id\`" "$BD"'
+check "35k the question holds the file's options and no approach of the coordinator's" \
+  'has "$BD" "all of them and only them" && has "$BD" "Never add an approach of your own"'
+check "35l the answer goes back as answer.json through resume --answer-file" \
+  'grep -q "answer.json" "$BD" && grep -q "^{\"approach\": 1, \"unknowns\": \[{\"id\": \"u1\", \"answer\": \"Yes\"}]}\$" "$BD" && grep -q "^node \"<RUNNER>\" resume --run-dir \"<RUN_DIR>\" --answer-file \"<ANSWER_FILE>\"\$" "$BD"'
+
+echo "--- the finish safeguards hold ---"
+s4() { sed -n '/^## Step 4/,$p' "$BD" | tr '\n' ' ' | tr -s ' ' | sed 's/\*\*//g'; }
+check "36a the report is relayed with its AC lines, proven and unproven" \
+  's4 | grep -q "AC: <criterion> — PROVEN BY <evidence>" && s4 | grep -q "AC: <criterion> — UNPROVEN" && s4 | grep -q "Never drop an unproven criterion"'
+check "36b the plan page's path is named" \
+  's4 | grep -q "the plan page .<RUN_DIR>/plan.html."'
+check "36c an open finding's facts are checked before it is repeated" \
+  's4 | grep -q "Check the facts of an open finding before you repeat it" && s4 | grep -q "Fix nothing either way"'
+check "36d the user is asked: PR, merge or leave" \
+  's4 | grep -q "AskUserQuestion.: open a PR, merge to the parent branch (.parentBranch. in .run.json.), or leave the branch as is"'
+check "36e nothing is pushed or merged unasked" \
+  's4 | grep -q "Never push or merge without being asked"'
+check "36f an authorized push or merge checks the peers and holds the release lock" \
+  's4 | grep -q "run .coord status." && s4 | grep -q "lands on the default branch, take the release lock first (.coord lock.)" && s4 | grep -q "coord unlock"'
+check "36g an investigation's OUTCOME is written only for a verified head, alone in its commit" \
+  's4 | grep -q "only when the exit was 0 or 3 and .verifiedSha. in .report.json. equals the head" && s4 | grep -q "OUTCOME: fixed by <short verifiedSha>" && s4 | grep -q "commit that one file alone" && grep -q "^git commit -m .* -- \"<report path>\"\$" "$BD"'
+# The runner's own promise, checked where it could be broken.
+check "36h no file of the runner contains git push" \
+  '! grep -rq "git push" "$BL"'
+
+echo "--- the flags are documented ---"
+for f in "--skip-critics" "--serial" "--spec-only" "--spec-rounds <1-5>" "--code-rounds <1|2>" "--barrier <cmd>"; do
+  check "37 the skill documents $f" \
+    'grep -q -- "^  - \`'"$f"'\` — " "$BD"'
+done
+
+echo "--- pressure scenarios inject a file that exists ---"
+# run.sh reports a missing SKILL as BROKEN, but only when someone runs it.
+for s in "$HERE"/pressure/scenarios/*.txt; do
+  check "38a $(basename "$s") names an existing SKILL file" \
+    '[ -f "$ROOT/$(sed -n "s/^SKILL: *//p" "$s" | head -1)" ]'
+done
+for n in no-interview no-invented-approach round-budget; do
+  check "38b $n addresses /foureyes-build with a brief" \
+    'grep -q "^SKILL: skills/foureyes-build/SKILL.md\$" "$HERE/pressure/scenarios/'"$n"'.txt" && grep -q "^    /foureyes-build [A-Za-z]" "$HERE/pressure/scenarios/'"$n"'.txt"'
+done
 
 echo
 echo "prose-contracts.test.sh: $PASS passed, $FAIL failed"
