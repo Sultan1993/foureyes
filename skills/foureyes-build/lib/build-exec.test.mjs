@@ -5,3 +5,116 @@ import * as m from './build-exec.mjs';
 test('build-exec exports its contract names', () => {
   for (const n of ["FIX_ROUNDS", "REVIEW_ROUNDS", "TIER", "resolveModel", "schedule", "composeBrief", "strayPaths", "stepsDone", "okImplementer", "okReview", "okGate", "okFix", "surfacePaths", "renderReport", "exitOf"]) assert.ok(n in m, n);
 });
+
+const fence = o => '```json:metadata\n' + JSON.stringify(o) + '\n```';
+const T = (id, files, blockedBy = [], extra = {}) => ({
+  id, subject: `Task ${id + 1}`, blockedBy, status: extra.status,
+  description: `### Task ${id + 1}\n\n${fence({ files, modelTier: extra.tier ?? 'standard', verifyCommand: 'x', acceptanceCriteria: ['a'], ...(extra.model ? { model: extra.model } : {}) })}`,
+});
+
+test('schedule: done left out, dependants of failed skipped, undepended gate deferred', () => {
+  const j = { tasks: [T(0, ['a']), T(1, ['b'], [0]), T(2, ['c'], [1]), T(3, ['d']), T(4, [], [3]), T(5, [], [3]), T(6, ['e'], [5])] };
+  const r = m.schedule(j, { done: new Set([3]), failed: new Set([0]) });
+  assert.deepEqual(r.skipped, [1, 2]);
+  assert.deepEqual(r.deferredGates, [4]);
+  assert.deepEqual(r.waves, [[5], [6]]);
+  assert.deepEqual(m.schedule({ tasks: [T(0, ['a']), T(1, ['b']), T(2, ['c'], [0])] }, { serial: true }).waves, [[0], [1], [2]]);
+});
+
+test('schedule: a mirror with a completed prerequisite schedules only the pending tasks', () => {
+  const j = { tasks: [T(0, ['a'], [], { status: 'completed' }), T(1, ['b'], [0])] };
+  assert.deepEqual(m.schedule(j, {}), { waves: [[1]], skipped: [], deferredGates: [] });
+});
+
+test('resolveModel: pin wins, unknown tier is standard', () => {
+  assert.equal(m.resolveModel(T(0, ['a'], [], { tier: 'frontier' })), 'fable');
+  assert.equal(m.resolveModel(T(0, ['a'], [], { tier: 'frontier', model: 'opus' })), 'opus');
+  assert.equal(m.resolveModel(T(0, ['a'], [], { tier: 'weird' })), 'sonnet');
+});
+
+test('composeBrief: order and shared leading part', () => {
+  const spec = '# S\n\n## The design\n\nintro\n\n### Parser\n\nuses `lib/x.mjs`\n\n### Other\n\nnothing\n\n## Cross-Task Contracts\n\nCONTRACT lib/x.mjs\n\n## Global Constraints\n\nGLOBAL\n\n## Tasks\n\n### Task 1\n\nbody';
+  const a = T(0, ['lib/x.mjs']), b = T(1, ['lib/y.mjs']);
+  const ba = m.composeBrief(spec, a), bb = m.composeBrief(spec, b);
+  const idx = s => ['GLOBAL', 'CONTRACT', '### Parser', '### Task 1'.replace('1', '1')].map(k => ba.indexOf(k));
+  assert.ok(idx().every((v, i, x) => v >= 0 && (i === 0 || v > x[i - 1])), ba);
+  assert.ok(!ba.includes('### Other') && !ba.includes('body'));
+  assert.ok(ba.endsWith(a.description.trim()));
+  assert.ok(!bb.includes('### Parser'));
+  const lead = bb.split('\n\n').slice(0, 2).join('\n\n');
+  assert.ok(ba.startsWith(lead));
+});
+
+test('strayPaths: rename target, spaces, initial untracked, allowed', () => {
+  const st = [' M ok.js', '?? init.txt', '?? "has space.txt"', 'R  old.js -> new.js', 'R  "a b.js" -> "c d.js"', '?? stray.js'].join('\n');
+  assert.deepEqual(m.strayPaths(st, ['init.txt'], ['ok.js']), ['has space.txt', 'old.js', 'new.js', 'a b.js', 'c d.js', 'stray.js']);
+  assert.deepEqual(m.strayPaths(st, ['init.txt', 'has space.txt'], ['ok.js', 'old.js', 'new.js', 'a b.js', 'c d.js', 'stray.js']), []);
+});
+
+test('stepsDone: only the given run id', () => {
+  const log = 'commit abc1234\n\n    msg\n\n    Foureyes-Step: r1 task 3 4\n\ncommit def5678\n\n    Foureyes-Step: r2 docs - 1\n\ncommit 0123456\n\n    Foureyes-Step: r1 docs - 1\n';
+  assert.deepEqual(m.stepsDone(log, 'r1'), [{ kind: 'task', task: 3, n: 4, sha: 'abc1234' }, { kind: 'docs', task: null, n: 1, sha: '0123456' }]);
+});
+
+test('validators accept contract shapes and reject bad ones', () => {
+  const imp = { status: 'DONE', summary: 's', concerns: [], needs: '' };
+  assert.ok(m.okImplementer(imp));
+  assert.ok(!m.okImplementer({ ...imp, summary: undefined }));
+  assert.ok(!m.okImplementer({ ...imp, status: 'MAYBE' }));
+  const ac = [{ criterion: 'c1', proven: true, evidence: 'e' }];
+  const rev = { spec: 'pass', quality: 'approved', findings: [{ severity: 'Minor', text: 't' }], ac };
+  assert.ok(m.okReview(rev));
+  assert.ok(!m.okReview({ ...rev, ac: undefined }));
+  assert.ok(!m.okReview({ ...rev, quality: 'meh' }));
+  assert.ok(m.okGate({ ac }, ['c1']));
+  assert.ok(!m.okGate({ ac }, ['c1', 'c2']));
+  assert.ok(!m.okGate({}, ['c1']));
+  const fix = { ...imp, dispositions: [{ finding: 1, disposition: 'fixed', note: 'n' }, { finding: 2, disposition: 'open', note: 'n' }] };
+  const fs = [{ i: 1 }, { i: 2 }];
+  assert.ok(m.okFix(fix, fs));
+  assert.ok(!m.okFix({ ...fix, dispositions: fix.dispositions.slice(0, 1) }, fs));
+  assert.ok(!m.okFix({ ...fix, dispositions: [fix.dispositions[0], { finding: 2, disposition: 'bogus' }] }, fs));
+});
+
+test('surfacePaths', () => {
+  assert.deepEqual(m.surfacePaths(['a.js', 'CLAUDE.md', 'x/.claude/settings.json', 'skills/s/SKILL.md']), ['CLAUDE.md', 'x/.claude/settings.json', 'skills/s/SKILL.md']);
+});
+
+test('exitOf precedence', () => {
+  const ok = { status: 'complete', headSha: 'h', verifiedSha: 'h', sol: { proposal: 'ran', spec: 'ran', code: 'ran' }, tasks: { 0: { state: 'completed' } }, open: [] };
+  assert.equal(m.exitOf(ok), 0);
+  assert.equal(m.exitOf({ ...ok, status: 'paused' }), 5);
+  assert.equal(m.exitOf({ ...ok, status: 'failed' }), 2);
+  assert.equal(m.exitOf({ ...ok, status: 'failed', sol: { code: 'skipped' } }), 2);
+  assert.equal(m.exitOf({ ...ok, verifiedSha: 'old' }), 4);
+  assert.equal(m.exitOf({ ...ok, verifiedSha: null }), 4);
+  assert.equal(m.exitOf({ ...ok, tasks: { 0: { state: 'open' } } }), 4);
+  assert.equal(m.exitOf({ ...ok, open: [{ kind: 'finding' }] }), 4);
+  assert.equal(m.exitOf({ ...ok, sol: { ...ok.sol, code: 'unavailable' } }), 3);
+  assert.equal(m.exitOf({ ...ok, verifiedSha: 'old', sol: { ...ok.sol, code: 'unavailable' } }), 4);
+  const so = { status: 'spec-only', headSha: 'h', verifiedSha: null, sol: { proposal: 'ran', spec: 'ran', code: 'not-required' }, tasks: {}, open: [] };
+  assert.equal(m.exitOf(so), 0);
+  assert.equal(m.exitOf({ ...so, sol: { ...so.sol, spec: 'unavailable' } }), 3);
+});
+
+test('renderReport: eight headings, every field, AC lines', () => {
+  const run = {
+    status: 'complete', reason: 'r', branch: 'b', baseSha: 'B1', headSha: 'H1', verifiedSha: 'H1', reviewedSha: 'R1',
+    sol: { proposal: 'ran', spec: 'ran', code: 'ran' },
+    tasks: { 0: { state: 'completed', subject: 'First', commits: ['c1'] }, 1: { state: 'completed', subject: 'Gate', commits: [] } },
+    evidence: { 0: { ac: [{ criterion: 'works', proven: true, evidence: 'npm test, 3 passing' }, { criterion: 'bare', proven: false, evidence: '' }] }, 1: { ac: [{ criterion: 'gate ok', proven: true, evidence: 'out line 4' }] } },
+    criteria: { 0: ['works', 'bare', 'missing'] },
+    open: [{ kind: 'finding', ref: 'f1', text: 'tx' }], verification: [{ command: 'cmd', code: 0, sha: 'H1' }],
+    defaults: ['d1'], surfaces: ['CLAUDE.md'], cost: { wallSecs: 9, claudeCalls: 2, codexCalls: 3 },
+  };
+  const { md, json } = m.renderReport(run);
+  for (const h of ['Summary', 'Tasks', 'Verification', 'Open items', 'Sol review', 'Defaults taken', 'Instruction surfaces changed', 'Cost']) assert.ok(md.includes(`\n## ${h}\n`), h);
+  assert.equal((md.match(/^## /gm) ?? []).length, 8);
+  assert.deepEqual(Object.keys(json), ['status', 'exit', 'reason', 'branch', 'baseSha', 'headSha', 'verifiedSha', 'reviewedSha', 'sol', 'tasks', 'open', 'verification', 'defaults', 'surfaces', 'cost']);
+  for (const s of ['B1', 'H1', 'R1', 'f1', 'cmd', 'd1', 'CLAUDE.md', 'codexCalls: 3']) assert.ok(md.includes(s), s);
+  assert.ok(md.includes('AC: works — PROVEN BY npm test, 3 passing'));
+  assert.ok(md.includes('AC: bare — UNPROVEN'));
+  assert.ok(md.includes('AC: missing — UNPROVEN'));
+  assert.ok(md.includes('AC: gate ok — PROVEN BY out line 4'));
+  assert.equal(json.exit, 4);
+});
