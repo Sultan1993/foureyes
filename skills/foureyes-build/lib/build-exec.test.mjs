@@ -26,6 +26,11 @@ test('schedule: a mirror with a completed prerequisite schedules only the pendin
   assert.deepEqual(m.schedule(j, {}), { waves: [[1]], skipped: [], deferredGates: [] });
 });
 
+test('schedule: an open mirror task counts as done (its commits are on the branch); failed and skipped run again', () => {
+  const j = { tasks: [T(0, ['a'], [], { status: 'open' }), T(1, ['b'], [0]), T(2, ['c'], [], { status: 'failed' }), T(3, ['d'], [], { status: 'skipped' })] };
+  assert.deepEqual(m.schedule(j, {}).waves, [[1, 2, 3]]);
+});
+
 test('resolveModel: pin wins, unknown tier is standard', () => {
   assert.equal(m.resolveModel(T(0, ['a'], [], { tier: 'frontier' })), 'fable');
   assert.equal(m.resolveModel(T(0, ['a'], [], { tier: 'frontier', model: 'opus' })), 'opus');

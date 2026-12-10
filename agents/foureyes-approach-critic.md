@@ -1,7 +1,7 @@
 ---
 name: foureyes-approach-critic
 description: >
-  Independent APPROACH PROPOSER for foureyes-brainstorm's approach seam. Given
+  Independent APPROACH PROPOSER for the approach seam of /foureyes-build's spec phase (and `/foureyes-build --spec-only`). Given
   only the brief and the repo, proposes 2-3 ways to build it — it never sees the
   other model's proposals, which is the point. Named "-critic" because the Codex
   wrapper resolves prompts as foureyes-<mode>-critic.md; the role is proposer.

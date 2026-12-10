@@ -170,7 +170,7 @@ Build ONE `AskUserQuestion` call from it, holding every question:
 - Each entry of `unknowns` → one question, its `text` verbatim. Offer the
   answers the text itself names, plus "No answer, record it as an assumption".
 
-Write the answers to `<ANSWER_FILE>` — the run's `answer.json` — with exactly
+Write the answers to `<ANSWER_FILE>` — the answer file — with exactly
 these keys:
 ```json
 {"approach": 1, "unknowns": [{"id": "u1", "answer": "Yes"}]}
@@ -200,7 +200,8 @@ git add -- "<report path>"
 git commit -m "docs(investigate): outcome of <report name>" -- "<report path>"
 ```
 On any other exit, or a head that is not the verified commit, the line stays
-`pending`; say so. This line is the only thing you ever edit.
+`pending`; say so. This line is the only thing you ever edit. It never applies under `--spec-only`
+(`verifiedSha` is null there).
 
 **2. Relay the report, in its own lines.** A paraphrase loses what the evidence
 was. Give the user:

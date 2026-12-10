@@ -13,7 +13,7 @@ export function resolveModel(task) {
 
 export function schedule(tasksJson, state = {}) {
   const raw = tasksJson.tasks ?? [];
-  const done = new Set([...(state.done ?? []), ...raw.filter(t => t.status === 'completed').map(t => t.id)]);
+  const done = new Set([...(state.done ?? []), ...raw.filter(t => t.status === 'completed' || t.status === 'open').map(t => t.id)]);
   const failed = new Set(state.failed ?? []);
   const all = parseTasks(tasksJson);
   const dependedOn = new Set(all.flatMap(t => t.blockedBy));
