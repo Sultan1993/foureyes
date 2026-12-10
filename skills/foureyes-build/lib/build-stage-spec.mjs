@@ -222,12 +222,14 @@ async function specSeam(ctx, { specPath, critiquePath, brief, topic, needAssumpt
       const input = `SPEC: ${specPath}\n${brief ? `\nBRIEF:\n${brief}\n` : ''}${k > 1 ? '\nChanged since your last pass: the drafter revised the spec for your findings; the critique log beside it shows how each was decided.\n' : ''}`;
       const r = await ctx.codexCall({ stage: 'spec-seam', mode: 'spec', input, round: k, maxRounds: max, validate: (o) => !!parseVerdict(o) });
       interrupted(ctx);
-      if (!r) { if (k === 1) state.sol.spec = 'unavailable'; ctx.save(); return; }
+      // a round Sol never answered means it did not see the last revision: the step is unavailable (exit 3), whatever ran before
+      if (!r) { state.sol.spec = 'unavailable'; state.specRoundsSeen = k - 1; ctx.save(); return; }
       const v = parseVerdict(r.out);
       ctx.write(`seam-spec-r${k}.txt`, r.out);
       rec = { round: k, gate: v.gate, secs: v.secs ?? r.secs, findings: v.findings };
       ctx.write(`seam-spec-r${k}.json`, JSON.stringify(rec, null, 2));
       state.sol.spec = 'ran';
+      state.specRoundsSeen = k;
       ctx.save();
     }
     if (rec.gate !== 'pass' && !rec.dispositions) {
@@ -364,13 +366,15 @@ async function handedIn(ctx) {
   }
 
   state.topic ??= opts.topic ?? slugOf(specPath);
+  const critiquePath = /\.md$/.test(specPath) ? specPath.replace(/(-design)?\.md$/, '-critique.md') : `${specPath}-critique.md`;
+  if (opts.specRounds != null && !opts.skipCritics && state.untracked.includes(critiquePath)) throw new Stop('path-collision', `${critiquePath} is untracked in the worktree`);
   ensureBranch(ctx);
   state.specPath = specPath;
   if (opts.specRounds == null) state.sol.spec = 'not-required';
   else if (opts.skipCritics) state.sol.spec = 'skipped';
   else {
     state.stage = 'spec-seam';
-    await specSeam(ctx, { specPath, critiquePath: specPath.replace(/(-design)?\.md$/, '-critique.md'), brief: null, topic: state.topic, needAssumptions: false, session: null });
+    await specSeam(ctx, { specPath, critiquePath, brief: null, topic: state.topic, needAssumptions: false, session: null });
   }
   return derive(ctx, specPath, [specPath]);
 }

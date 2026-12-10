@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import * as m from './build-stage-spec.mjs';
 import { openRun, loadRun } from './build-core.mjs';
 import { deriveTasks } from './build-plan.mjs';
+import { exitOf } from './build-exec.mjs';
 import { makeFakes } from '../test/fakes.mjs';
 
 // No machine's git identity or config may leak in: every git the tests (or the code under test) run inherits this.
@@ -344,4 +345,41 @@ test('completed entries are kept; ambiguous-resume when a pending task\'s files 
   // a change to a completed task's file is not ambiguous
   const fine = handed(() => ({}), {}, { mirror: mirrorOf(['completed']), after: (wt) => { writeFileSync(join(wt, 'a.txt'), 'changed\n'); sh(wt, 'commit', '-qam', 'touch a'); } });
   assert.equal(await m.specPhase(fine.ctx), 'continue');
+});
+
+test('a later round with no usable verdict makes the spec step unavailable, so the run exits 3', async () => {
+  const s = setup((P) => ({ ...FIXTURE, arbiter: ARB2, writer: [written(P.spec, spec()), written(P.spec, spec({ intro: 'r1' }), disp('fixed'))], verdicts: [verdict([['Important', 'x']]), { out: '', exit: 1 }, { out: '', exit: 1 }, { out: '', exit: 1 }] }));
+  assert.equal(await m.specPhase(s.ctx), 'continue');
+  assert.equal(s.ctx.state.sol.spec, 'unavailable');
+  assert.equal(s.ctx.state.specRoundsSeen, 1);
+  assert.equal(spawned(s), 4);
+  assert.equal(exitOf({ ...s.ctx.state, status: 'spec-only' }), 3);
+});
+
+test('an invalid revision the repair does not fix ends spec-malformed with no mirror and no page', async () => {
+  const bad = spec({ tasks: [task(1, { verify: '' })] });
+  const s = setup((P) => ({ ...FIXTURE, arbiter: ARB2, writer: [written(P.spec, spec()), written(P.spec, bad, disp('fixed')), written(P.spec, bad)], verdicts: [verdict([['Important', 'x']])] }));
+  assert.equal(await m.specPhase(s.ctx), 'stop');
+  assert.deepEqual([s.ctx.state.exit, s.ctx.state.reason], [2, 'spec-malformed']);
+  assert.equal(existsSync(join(s.wt, s.P.mirror)), false);
+  assert.equal(existsSync(join(s.ctx.runDir, 'plan.html')), false);
+  assert.equal(calls(s, 'claude').filter((c) => c.stdin.startsWith('ASSIGNMENT: A (draft)')).length, 1); // no Opus redraft
+});
+
+test('a handed-in spec that does not end in .md gets a critique path of its own, checked for collision', async () => {
+  const run = (extra) => {
+    const s = setup(() => ({ verdicts: [verdict()] }), { spec: 'docs/x.spec', specRounds: 1 }, {
+      brief: null,
+      before: (wt) => { mkdirSync(join(wt, 'docs')); writeFileSync(join(wt, 'docs/x.spec'), spec({ tasks: [task(1, { files: ['a.txt'] })] })); sh(wt, 'add', '.'); sh(wt, 'commit', '-q', '-m', 'spec'); extra?.(wt); },
+    });
+    return s;
+  };
+  const ok = run();
+  assert.equal(await m.specPhase(ok.ctx), 'continue');
+  assert.match(readFileSync(join(ok.wt, 'docs/x.spec-critique.md'), 'utf8'), /round 1/);
+  assert.match(readFileSync(join(ok.wt, 'docs/x.spec'), 'utf8'), /^# Design/);
+  const clash = run((wt) => writeFileSync(join(wt, 'docs/x.spec-critique.md'), 'mine'));
+  assert.equal(await m.specPhase(clash.ctx), 'stop');
+  assert.equal(clash.ctx.state.reason, 'path-collision');
+  assert.equal(spawned(clash), 0);
 });
