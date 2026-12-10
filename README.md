@@ -176,15 +176,17 @@ node build-run.mjs resume --run-dir <dir> [--answer-file <file>]
 node build-run.mjs wait   --run-dir <dir> [--timeout <seconds>]
 ```
 
-- `run` starts a run. `resume` carries on a failed, killed or paused run from its
-  commits. `wait` blocks until the run ends or the timeout passes, prints
+- `run` starts a run. `resume` carries on a killed or interrupted run, or a paused
+  one, from its commits; on a run that already finished it only prints the `RUN:`
+  line. `wait` blocks until the run ends or the timeout passes (`--timeout`, default
+  540 seconds), prints
   `RUN: <status> exit=<n> report=<path|->` and exits with that number.
 - **The run dir** must not exist and must lie outside the worktree's working files
   (the skill uses `<git dir>/foureyes-build/<id>`). A path inside them exits 2. The
   runner writes nothing untracked into your tree.
 - **Flags** of `run`: `--brief-file` or `--spec`, `--ask approach`, `--spec-only`,
   `--spec-rounds`, `--code-rounds`, `--skip-critics`, `--serial`, `--barrier`,
-  `--barrier-output`, `--deadline-min` (default 480), `--topic`, `--branch`,
+  `--barrier-output`, `--deadline-min` (default 480), `--verify-timeout-min` (the time limit of one Verify command, default 30), `--topic`, `--branch`,
   `--commit-prefix`, `--trailer`. Without `--ask approach` the runner takes the
   recommended approach, records it, and turns open unknowns into assumptions.
 - **Exit statuses:**
