@@ -1,0 +1,9 @@
+Build two small, independent modules in this repository. Each is one ES module file with one check file beside it. Do not add dependencies, a package manager step or any other file.
+
+1. slug.mjs exports slugify(text): lowercase, replace every run of non-alphanumeric characters with one "-", trim "-" from both ends. Check: slug.test.mjs using node:test asserts slugify("Hello, World!") === "hello-world" and slugify("  A  B ") === "a-b".
+
+2. clamp.mjs exports clamp(n, lo, hi): returns lo when n < lo, hi when n > hi, else n. Check: clamp.test.mjs using node:test asserts clamp(5, 0, 3) === 3, clamp(-1, 0, 3) === 0 and clamp(2, 0, 3) === 2.
+
+The two modules touch no common file, so they are independent tasks.
+
+Every Verify command has the form `builder sh -c '<command>'`, for example `builder sh -c 'node --test slug.test.mjs'` and `builder sh -c 'node --test clamp.test.mjs'`. No Verify command runs outside `builder sh -c`.
