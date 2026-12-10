@@ -8,6 +8,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/../scripts/codex-critic.sh"
 chmod +x "$HERE/stubs/codex" 2>/dev/null || true
 export PATH="$HERE/stubs:$PATH"
+# The caller's own overrides (a user's exported CODEX_CRITIC_MODEL, the build runner's Verify env) must not
+# change the defaults under test; each case passes the variables it means.
+for v in $(compgen -v CODEX_CRITIC_); do unset "$v"; done
 
 PASS=0; FAIL=0
 ok()   { PASS=$((PASS+1)); echo "  ok  - $1"; }
