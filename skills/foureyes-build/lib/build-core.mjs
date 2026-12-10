@@ -1,9 +1,467 @@
+// build-core.mjs — run dir and state, locks, workspace and branch, model calls, guarded git, the Verify
+// executor, the outside check and recovery. No stage logic: the stages call this through a Ctx.
+import { spawn, spawnSync } from 'node:child_process';
+import {
+  existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, renameSync, unlinkSync, lstatSync,
+  realpathSync, openSync, closeSync,
+} from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { dirname, join, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { firstJson, agentSpec, claudeArgs, claudeEnv, ATTEMPTS, CALL_TIMEOUT_MS, KILL_GRACE_MS } from '../../foureyes-review/lib/review-run.mjs';
+import { extractFence, normalizePath } from './plan-viz.mjs';
+
 export const EXIT = { complete: 0, failed: 2, singleModel: 3, partial: 4, paused: 5, running: 75 };
 export const VERIFY_TIMEOUT_MS = 30 * 60e3;
-export function writerArgs() { throw new Error('not implemented'); }
-export function parseEnvelope() { throw new Error('not implemented'); }
-export function openRun() { throw new Error('not implemented'); }
-export function loadRun() { throw new Error('not implemented'); }
-export function prepareWorkspace() { throw new Error('not implemented'); }
-export function ensureBranch() { throw new Error('not implemented'); }
-export function checkPaths() { throw new Error('not implemented'); }
+export const redact = (s) => String(s).replace(/sk-ant-[\w-]+/g, '[token]');
+
+// Decided by the smoke record (docs/foureyes/specs/2026-12-10-build-v2-smoke.md): WRITER_TOOLS, EDIT_RULE_FORM.
+export const WRITER_TOOLS = 'Read,Grep,Glob,Edit,Write,WebSearch';
+export const editRule = (path) => `Edit(/${path})`;
+const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
+
+export class BuildError extends Error {
+  constructor(reason, detail = '', exit = EXIT.failed) {
+    super(detail ? `${reason}: ${detail}` : reason);
+    this.reason = reason;
+    this.exit = exit;
+  }
+}
+
+// ---- model arguments ----
+export function writerArgs(agent, model, worktree, files, opts = {}) {
+  const { body, effort } = agentSpec(agent);
+  // The real path in the prompt is what lets `resume` find a leftover call by its command line.
+  return ['-p', '--system-prompt', `${body}\n\nWorking tree: ${realpathSync(worktree)}`, '--model', model,
+    ...(effort ? ['--effort', effort] : []),
+    '--setting-sources', 'user', '--strict-mcp-config', '--tools', WRITER_TOOLS,
+    '--allowedTools', 'Read', 'Grep', 'Glob', 'WebSearch', ...files.map((f) => editRule(normalizePath(f))),
+    '--permission-mode', 'dontAsk', '--output-format', 'json',
+    ...(opts.resume ? ['--resume', opts.resume] : [])];
+}
+
+export function parseEnvelope(stdout) {
+  let j;
+  try { j = JSON.parse(stdout); } catch { return null; }
+  if (Array.isArray(j)) j = j.findLast((e) => e?.type === 'result');
+  if (!j || j.is_error === true || typeof j.result !== 'string') return null;
+  return { result: j.result, sessionId: typeof j.session_id === 'string' ? j.session_id : null };
+}
+
+// ---- processes ----
+// Own copy of review-run's call(): its set of live children is private there.
+const live = new Set();
+const killGroup = (p, sig) => { try { process.kill(-p.pid, sig); } catch { /* gone, or never started */ } };
+export function killLive() { for (const p of live) killGroup(p, 'SIGKILL'); }
+
+export function runProcess(cmd, args, input, opts = {}) {
+  return new Promise((done) => {
+    const { cwd, env, timeoutMs = CALL_TIMEOUT_MS } = opts;
+    let out = ''; let err = ''; let timedOut = false; let p; let soft; let hard;
+    const finish = (code, signal) => {
+      clearTimeout(soft); clearTimeout(hard);
+      if (timedOut) killGroup(p, 'SIGKILL');
+      live.delete(p);
+      done({ out, err, code, signal, timedOut });
+    };
+    try {
+      p = spawn(cmd, args, { cwd, env, detached: true });
+      live.add(p);
+      p.stdout.setEncoding('utf8').on('data', (d) => { out += d; });
+      p.stderr.setEncoding('utf8').on('data', (d) => { err = (err + d).slice(0, 2000); });
+      p.on('error', (e) => { err = e.message; finish(null, null); });
+      p.on('close', finish);
+      p.stdin.on('error', () => {}).end(input);
+    } catch (e) { err = e.message; finish(null, null); return; }
+    soft = setTimeout(() => {
+      timedOut = true;
+      killGroup(p, 'SIGTERM');
+      hard = setTimeout(() => {
+        killGroup(p, 'SIGKILL');
+        for (const s of [p.stdin, p.stdout, p.stderr]) s.destroy();
+        finish(p.exitCode, p.signalCode ?? 'SIGKILL');
+      }, KILL_GRACE_MS);
+    }, timeoutMs);
+  });
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+
+// Kills every nested claude -p or codex exec whose command line holds the worktree path. Ancestors are spared.
+function killLeftovers(worktree) {
+  const rows = (spawnSync('ps', ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8', maxBuffer: 64e6 }).stdout ?? '').split('\n')
+    .map((l) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l)).filter(Boolean).map((m) => ({ pid: +m[1], ppid: +m[2], cmd: m[3] }));
+  const parent = new Map(rows.map((r) => [r.pid, r.ppid]));
+  const spared = new Set([process.pid]);
+  for (let p = process.pid; parent.has(p); p = parent.get(p)) spared.add(parent.get(p));
+  const killed = [];
+  for (const r of rows) {
+    if (spared.has(r.pid) || !r.cmd.includes(worktree)) continue;
+    if (!/\bclaude\b.*\s-p(\s|$)/.test(r.cmd) && !/\bcodex\b.*\sexec\b/.test(r.cmd)) continue;
+    try { process.kill(-r.pid, 'SIGKILL'); } catch { try { process.kill(r.pid, 'SIGKILL'); } catch { continue; } }
+    killed.push(r.pid);
+  }
+  return killed;
+}
+
+// ---- locks ----
+// Creates the lock file exclusively. A holder that is dead is moved aside first, so one taker wins; onDead
+// gets its content (verify.lock kills the dead runner's check there). Returns false while a live holder has it.
+function takeLock(path, content, onDead) {
+  mkdirSync(dirname(path), { recursive: true });
+  for (let i = 0; i < 3; i += 1) {
+    try { writeFileSync(path, content, { flag: 'wx' }); return true; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    let held = '';
+    try { held = readFileSync(path, 'utf8'); } catch { continue; }
+    let pid = NaN;
+    try { pid = JSON.parse(held).pid; } catch { /* torn write: treated as dead */ }
+    if (alive(pid)) return false;
+    const aside = `${path}.dead.${process.pid}`;
+    try { renameSync(path, aside); } catch { continue; }
+    onDead?.(held);
+    try { unlinkSync(aside); } catch { /* already gone */ }
+  }
+  return false;
+}
+
+// ---- git, outside any Ctx ----
+// A git hook or alias exports these; left in place they redirect every git of the run to the caller's repo.
+const GIT_LOCATION_VARS = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_PREFIX', 'GIT_NAMESPACE', 'GIT_QUARANTINE_PATH', 'GIT_EDITOR', 'GIT_REFLOG_ACTION'];
+export const cleanEnv = (env) => Object.fromEntries(Object.entries(env).filter(([k]) => !GIT_LOCATION_VARS.includes(k)));
+function plainGit(worktree, args, env = process.env, extra = {}) {
+  const r = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], {
+    cwd: worktree, encoding: 'utf8', maxBuffer: 256e6,
+    env: { ...env, GIT_LITERAL_PATHSPECS: '1', GIT_OPTIONAL_LOCKS: '0', ...extra },
+  });
+  return { code: r.status ?? 1, out: r.stdout ?? '', err: r.stderr ?? '' };
+}
+
+// `git status --porcelain -z`: [{ xy, path }] (a rename or copy lists its new path)
+function statusEntries(out) {
+  const parts = out.split('\0').filter(Boolean);
+  const entries = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const xy = parts[i].slice(0, 2);
+    entries.push({ xy, path: parts[i].slice(3) });
+    if (/[RC]/.test(xy)) i += 1; // the next record is the origin path
+  }
+  return entries;
+}
+
+const under = (p, a) => p === a || p.startsWith(`${a.replace(/\/$/, '')}/`);
+const trailerOf = (id, kind, task, n) => `Foureyes-Step: ${id} ${kind} ${task ?? '-'} ${n}`;
+
+function stepsOf(ctx, from) {
+  const r = ctx.git(['log', '--reverse', '--format=%H%x1f%B%x1e', `${from}..HEAD`]);
+  const steps = [];
+  for (const rec of r.out.split('\x1e')) {
+    const m = new RegExp(`^Foureyes-Step: ${ctx.state.id} (\\S+) (\\S+) (\\S+)\\s*$`, 'm').exec(rec);
+    if (m) steps.push({ kind: m[1], task: m[2] === '-' ? null : Number(m[2]), n: Number(m[3]), sha: rec.trim().slice(0, 40) });
+  }
+  return steps;
+}
+
+// ---- the Ctx ----
+function makeCtx({ state, runDir, opts, env, runLock, verifyLock }) {
+  let stopped = false;
+  const deadlineAt = opts.deadlineMin ? Date.now() + opts.deadlineMin * 60e3 : Infinity;
+  const ctx = {
+    runDir, worktree: state.worktree, state, opts, env, steps: [], killed: [],
+    log: (line) => appendFileSync(join(runDir, 'run.log'), `${new Date().toISOString()} ${redact(line)}\n`),
+    save() {
+      const tmp = join(runDir, 'run.json.tmp');
+      writeFileSync(tmp, redact(JSON.stringify(state, null, 2)));
+      renameSync(tmp, join(runDir, 'run.json'));
+    },
+    write: (name, text) => writeFileSync(join(runDir, name), redact(text)),
+    stop() { stopped = true; killLive(); },
+    stopping: () => stopped || Date.now() > deadlineAt,
+    close() { try { unlinkSync(runLock); } catch { /* already gone */ } },
+    git: (args, extra) => plainGit(state.worktree, args, env, extra),
+  };
+  const git = (...a) => ctx.git(...a);
+  const branchNow = () => { const r = git(['symbolic-ref', '--short', '-q', 'HEAD']); return r.code === 0 ? r.out.trim() : null; };
+  const headNow = () => git(['rev-parse', 'HEAD']).out.trim();
+
+  ctx.commit = ({ kind, task = null, n = 1, paths, message }) => {
+    const branch = branchNow(); const head = headNow();
+    if (branch !== state.branch || head !== state.headSha) {
+      throw new BuildError('branch-changed', `on ${branch ?? 'detached HEAD'} at ${head.slice(0, 9)}, expected ${state.branch} at ${String(state.headSha).slice(0, 9)}`,
+        state.headSha === state.baseSha ? EXIT.failed : EXIT.partial);
+    }
+    const real = [...new Set(paths.map(normalizePath))].filter((p) => {
+      try { lstatSync(join(state.worktree, p)); return true; } catch { return git(['cat-file', '-e', `HEAD:${p}`]).code === 0; }
+    });
+    if (!real.length) return null;
+    const add = git(['add', '-A', '--', ...real]);
+    if (add.code !== 0) throw new BuildError('git-failed', `add: ${add.err.trim()}`);
+    if (git(['diff', '--cached', '--quiet', 'HEAD', '--', ...real]).code === 0) return null;
+    const trailers = [trailerOf(state.id, kind, task, n), ...(opts.trailers ?? [])].join('\n');
+    const msg = `${opts.commitPrefix ? `${opts.commitPrefix} ` : ''}${message}`;
+    const c = git(['commit', '-q', '-m', msg, '-m', trailers, '--', ...real]);
+    if (c.code !== 0) throw new BuildError('git-failed', `commit: ${c.err.trim()}`);
+    state.headSha = headNow();
+    ctx.save();
+    return state.headSha;
+  };
+
+  ctx.outsideCheck = (allowed) => {
+    const why = [];
+    const branch = branchNow(); const head = headNow();
+    if (branch !== state.branch) why.push(`branch changed from ${state.branch} to ${branch ?? 'a detached HEAD'}`);
+    if (head !== state.headSha) why.push(`HEAD moved from ${String(state.headSha).slice(0, 9)} to ${head.slice(0, 9)}`);
+    const ok = allowed.map(normalizePath);
+    const stray = statusEntries(git(['status', '--porcelain', '-z', '--untracked-files=all']).out)
+      .filter((e) => !(e.xy === '??' && state.untracked.includes(e.path)) && !ok.some((a) => under(e.path, a)))
+      .map((e) => e.path);
+    if (stray.length) why.push(`stray path: ${stray.join(', ')}`);
+    return why.length ? why.join('; ') : null;
+  };
+
+  // ---- model calls: up to ATTEMPTS tries, one calls.jsonl line each ----
+  async function tries({ stage, role, task = null, family, model }, run, usable) {
+    for (let i = 1; i <= ATTEMPTS; i += 1) {
+      if (ctx.stopping()) return null;
+      const t0 = Date.now();
+      const r = await run();
+      const good = r.code === 0 && !r.signal && !r.timedOut ? usable(r) : null;
+      appendFileSync(join(runDir, 'calls.jsonl'), `${redact(JSON.stringify({
+        stage, role, task, family, model, attempt: i, ok: !!good, secs: Math.round((Date.now() - t0) / 100) / 10, session: good?.session ?? null,
+      }))}\n`);
+      if (good) return good;
+      ctx.log(`${stage}/${role}: try ${i} of ${ATTEMPTS} failed (${r.timedOut ? 'timeout' : r.signal ?? `exit ${r.code}`}; ${redact((r.out || r.err).trim().split('\n')[0]).slice(0, 200)})`);
+    }
+    return null;
+  }
+  const answer = (validate) => (r) => {
+    const e = parseEnvelope(r.out);
+    const v = e && firstJson(redact(e.result));
+    if (!v || (validate && !validate(v))) return null;
+    return { value: JSON.parse(redact(JSON.stringify(v))), session: e.sessionId };
+  };
+
+  ctx.readCall = async ({ stage, role, task, agent, model, input, validate }) => {
+    const args = [...claudeArgs(agent, model, state.worktree).filter((a) => a !== '--no-session-persistence'), '--output-format', 'json'];
+    const r = await tries({ stage, role, task, family: 'claude', model }, () => runProcess('claude', args, input, { cwd: state.worktree, env: claudeEnv(env) }), answer(validate));
+    return r?.value ?? null;
+  };
+
+  ctx.writeCall = async ({ stage, role, task, agent, model, files, input, validate, session }) => {
+    const args = writerArgs(agent, model, state.worktree, files, { resume: session });
+    const r = await tries({ stage, role, task, family: 'claude', model }, () => runProcess('claude', args, input, { cwd: state.worktree, env: claudeEnv(env) }), answer(validate));
+    return r ? { value: r.value, session: r.session ?? session ?? null } : null;
+  };
+
+  ctx.codexCall = async ({ stage, mode, input, round, maxRounds, validate }) => {
+    const cenv = { ...env, CODEX_CRITIC_UNTRUSTED: '1', ...(round ? { CODEX_CRITIC_ROUND: String(round), CODEX_CRITIC_MAX_ROUNDS: String(maxRounds ?? 2) } : {}) };
+    const t0 = Date.now();
+    const r = await tries({ stage, role: mode, family: 'codex', model: env.CODEX_CRITIC_MODEL ?? 'sol' },
+      () => runProcess(join(ROOT, 'scripts', 'codex-critic.sh'), [mode], input, { cwd: state.worktree, env: cenv }),
+      (x) => (!validate || validate(x.out) ? { out: redact(x.out) } : null));
+    return r ? { out: r.out, secs: Math.round((Date.now() - t0) / 1000) } : null;
+  };
+
+  // ---- Verify: one check at a time per repo, across processes ----
+  ctx.verify = async (command, outFile, allowedOutputs = []) => {
+    const lock = verifyLock;
+    const outPath = resolve(runDir, outFile);
+    const allowed = allowedOutputs.map(normalizePath);
+    const mine = JSON.stringify({ pid: process.pid, pgid: null });
+    const killDead = (held) => { try { const g = JSON.parse(held).pgid; if (g) process.kill(-g, 'SIGKILL'); } catch { /* group already gone */ } };
+    while (!takeLock(lock, mine, killDead)) {
+      if (ctx.stopping()) return { code: -1, tail: 'stopped before the check started', dirtied: false, sha: headNow() };
+      await sleep(100);
+    }
+    try {
+      const snap = () => statusEntries(git(['status', '--porcelain', '-z', '--untracked-files=all']).out)
+        .filter((e) => !allowed.some((a) => under(e.path, a)))
+        .map((e) => {
+          let h = 'gone';
+          try { h = createHash('sha1').update(readFileSync(join(state.worktree, e.path))).digest('hex'); } catch { /* removed or a directory */ }
+          return `${e.xy} ${e.path} ${h}`;
+        }).join('\n');
+      const before = snap();
+      const sha = headNow();
+      mkdirSync(dirname(outPath), { recursive: true });
+      const fd = openSync(outPath, 'w');
+      let timedOut = false;
+      const code = await new Promise((done) => {
+        let p;
+        try { p = spawn('sh', ['-c', command], { cwd: state.worktree, env, detached: true, stdio: ['ignore', fd, fd] }); } catch { done(127); return; }
+        live.add(p);
+        writeFileSync(lock, JSON.stringify({ pid: process.pid, pgid: p.pid }));
+        const timer = setTimeout(() => { timedOut = true; killGroup(p, 'SIGKILL'); },
+          opts.verifyTimeoutMin ? opts.verifyTimeoutMin * 60e3 : VERIFY_TIMEOUT_MS);
+        p.on('error', () => { clearTimeout(timer); live.delete(p); done(127); });
+        p.on('exit', (c, sig) => { clearTimeout(timer); live.delete(p); killGroup(p, 'SIGKILL'); done(timedOut ? 124 : c ?? 128 + (sig ? 1 : 0)); });
+      });
+      closeSync(fd);
+      if (timedOut) appendFileSync(outPath, '\n[foureyes: the check timed out and was killed]\n');
+      const text = redact(readFileSync(outPath, 'utf8'));
+      writeFileSync(outPath, text);
+      const tail = text.trimEnd().split('\n').slice(-80).join('\n');
+      return { code, tail, dirtied: snap() !== before, sha, timedOut };
+    } finally { try { unlinkSync(lock); } catch { /* taken over */ } }
+  };
+
+  return ctx;
+}
+
+// ---- opening, workspace, branch ----
+function repoDirs(worktree, env) {
+  const a = plainGit(worktree, ['rev-parse', '--absolute-git-dir'], env);
+  if (a.code !== 0) throw new BuildError('not-a-repo', worktree);
+  const c = plainGit(worktree, ['rev-parse', '--git-common-dir'], env);
+  const gitDir = realpathSync(a.out.trim());
+  return { gitDir, runLock: join(gitDir, 'foureyes-build', 'run.lock'), verifyLock: join(realpathSync(resolve(worktree, c.out.trim())), 'foureyes-build', 'verify.lock') };
+}
+
+const inside = (p, dir) => p === dir || p.startsWith(dir + sep);
+const realish = (p) => { // real path of the nearest existing ancestor, plus the rest
+  const rest = [];
+  let cur = resolve(p);
+  while (!existsSync(cur)) { rest.unshift(cur.slice(dirname(cur).length + 1)); cur = dirname(cur); }
+  return join(realpathSync(cur), ...rest);
+};
+
+export function openRun(opts) {
+  const env = cleanEnv(opts.env ?? process.env);
+  const worktree = realpathSync(opts.worktree);
+  const runDir = realish(opts.runDir);
+  const dirs = repoDirs(worktree, env);
+  if (existsSync(runDir)) throw new BuildError('run-dir-exists', runDir);
+  if (inside(runDir, worktree) && !inside(runDir, dirs.gitDir)) throw new BuildError('run-dir-inside-worktree', runDir);
+  if (!takeLock(dirs.runLock, JSON.stringify({ pid: process.pid }))) throw new BuildError('run-locked', dirs.runLock);
+  mkdirSync(runDir, { recursive: true });
+  const state = {
+    version: 1, id: opts.id ?? `${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${randomBytes(3).toString('hex')}`,
+    status: 'running', reason: null, stage: 'workspace', pid: process.pid, startedAt: new Date().toISOString(), endedAt: null,
+    worktree, parentBranch: null, branch: null, baseSha: null, headSha: null, verifiedSha: null, reviewedSha: null,
+    untracked: [], topic: opts.topic ?? null, date: new Date().toISOString().slice(0, 10), specPath: null,
+    opts: JSON.parse(JSON.stringify({ ...opts, env: undefined })), tasks: {},
+    sol: { proposal: null, spec: null, code: null }, exit: null,
+  };
+  const ctx = makeCtx({ state, runDir, opts, env, ...dirs });
+  ctx.save();
+  return ctx;
+}
+
+export function prepareWorkspace(ctx) {
+  const { state } = ctx;
+  const entries = statusEntries(ctx.git(['status', '--porcelain', '-z', '--untracked-files=all']).out);
+  const dirty = entries.filter((e) => e.xy !== '??');
+  if (dirty.length) throw new BuildError('dirty-tree', dirty.map((e) => e.path).join(', '));
+  const br = ctx.git(['symbolic-ref', '--short', '-q', 'HEAD']);
+  state.parentBranch = br.code === 0 ? br.out.trim() : null;
+  state.baseSha = state.headSha = ctx.git(['rev-parse', 'HEAD']).out.trim();
+  state.untracked = entries.map((e) => e.path);
+  ctx.save();
+}
+
+function defaultBranch(ctx) {
+  const o = ctx.git(['symbolic-ref', '--short', '-q', 'refs/remotes/origin/HEAD']);
+  if (o.code === 0) return o.out.trim().replace(/^origin\//, '');
+  return ['main', 'master'].find((b) => ctx.git(['show-ref', '--verify', '-q', `refs/heads/${b}`]).code === 0) ?? 'main';
+}
+
+export function ensureBranch(ctx) {
+  const { state } = ctx;
+  if (!state.plannedBranch) {
+    state.plannedBranch = ctx.opts.branch ?? `foureyes/${state.topic ?? ctx.opts.topic}`;
+    ctx.save();
+  }
+  const cur = ctx.git(['symbolic-ref', '--short', '-q', 'HEAD']);
+  const current = cur.code === 0 ? cur.out.trim() : null;
+  if (current === null || current === defaultBranch(ctx)) {
+    if (ctx.git(['show-ref', '--verify', '-q', `refs/heads/${state.plannedBranch}`]).code === 0) throw new BuildError('branch-exists', state.plannedBranch);
+    const r = ctx.git(['checkout', '-q', '-b', state.plannedBranch]);
+    if (r.code !== 0) throw new BuildError('git-failed', `checkout: ${r.err.trim()}`);
+    state.branch = state.plannedBranch;
+  } else state.branch = current;
+  state.headSha = ctx.git(['rev-parse', 'HEAD']).out.trim();
+  state.stage = 'branch';
+  ctx.save();
+}
+
+// ---- recovery ----
+export function loadRun(runDir, extra = {}) {
+  const dir = resolve(runDir);
+  const state = JSON.parse(readFileSync(join(dir, 'run.json'), 'utf8'));
+  const env = cleanEnv(extra.env ?? process.env);
+  const dirs = repoDirs(state.worktree, env);
+  if (!takeLock(dirs.runLock, JSON.stringify({ pid: process.pid }))) throw new BuildError('run-locked', dirs.runLock);
+  const ctx = makeCtx({ state, runDir: dir, opts: state.opts ?? {}, env, ...dirs });
+  try {
+    const cur = ctx.git(['symbolic-ref', '--short', '-q', 'HEAD']);
+    const current = cur.code === 0 ? cur.out.trim() : null;
+    const expected = state.branch ?? state.parentBranch;
+    // A kill between `checkout -b` and the save leaves the planned branch checked out and none recorded.
+    if (current !== expected && !(state.branch === null && current !== null && current === state.plannedBranch)) {
+      throw new BuildError('branch-changed', `on ${current ?? 'a detached HEAD'}, the run recorded ${expected}`);
+    }
+    const head = ctx.git(['rev-parse', 'HEAD']).out.trim();
+    const from = state.headSha ?? state.baseSha;
+    if (head !== from) {
+      const ours = ctx.git(['merge-base', '--is-ancestor', from, head]).code === 0
+        && ctx.git(['rev-list', `${from}..${head}`]).out.trim().split('\n').every((sha) => new RegExp(`^Foureyes-Step: ${state.id} `, 'm').test(ctx.git(['log', '-1', '--format=%B', sha]).out));
+      if (!ours) throw new BuildError('ambiguous-resume', `HEAD ${head.slice(0, 9)} is not the recorded ${String(from).slice(0, 9)} or a descendant made by this run`);
+      state.headSha = head;
+      if (state.branch === null) state.branch = current;
+    } else if (state.branch === null && current !== expected) state.branch = current;
+  } catch (e) { ctx.close(); throw e; }
+  ctx.killed = killLeftovers(state.worktree);
+  ctx.git(['reset', '-q']);
+  ctx.steps = state.baseSha ? stepsOf(ctx, state.baseSha) : [];
+  state.status = 'running';
+  state.pid = process.pid;
+  ctx.save();
+  return ctx;
+}
+
+// ---- path rules ----
+// Every file-system and git rule of `unsafe-path`, and `path-collision` with the untracked list.
+// Entries of tasksJson.tasks hold their fence in the description; extraPaths belong to no task.
+export function checkPaths(ctx, tasksJson, extraPaths = []) {
+  const problems = [];
+  const wt = ctx.worktree;
+  const add = (kind, task, detail) => problems.push({ kind, task, detail, fatal: true });
+  const listed = new Map(); // lowercase spelling → first spelling
+  const check = (task, raw) => {
+    if (typeof raw !== 'string' || raw.trim() === '') return add('unsafe-path', task, 'empty path');
+    const p = normalizePath(raw);
+    const bad = (why) => add('unsafe-path', task, `${raw}: ${why}`);
+    const parts = p.split('/');
+    if (/^([/\\]|[A-Za-z]:)/.test(raw.trim())) return bad('absolute path');
+    if (parts.includes('..')) return bad('contains ..');
+    if (parts.some((c) => c.toLowerCase() === '.git')) return bad('inside .git');
+    if (/[*?[\]{}!]/.test(p)) return bad('glob character');
+    if (p.startsWith('#')) return bad('leading #');
+    if (/\/$/.test(raw.trim())) return bad('trailing slash');
+    const prev = listed.get(p.toLowerCase());
+    if (prev !== undefined && prev !== p) bad(`differs only by case from ${prev}`);
+    listed.set(p.toLowerCase(), prev ?? p);
+    const full = join(wt, p);
+    let st = null;
+    try { st = lstatSync(full); } catch { /* new file */ }
+    if (st?.isDirectory()) bad('is a directory');
+    if (st?.isSymbolicLink()) bad('is a symlink');
+    const real = realish(full);
+    if (!inside(real, realpathSync(wt))) bad('resolves outside the worktree');
+    // check-ignore refuses literal pathspecs; the glob characters are already rejected above
+    if (ctx.git(['check-ignore', '-q', '--', p], { GIT_LITERAL_PATHSPECS: '0' }).code === 0) bad('is git-ignored');
+    if (ctx.state.untracked.includes(p)) add('path-collision', task, `${p} is untracked in the worktree`);
+  };
+  for (const t of tasksJson?.tasks ?? []) {
+    const fence = extractFence(t.description ?? '');
+    const files = Array.isArray(fence?.files) ? fence.files : [];
+    for (const f of files) check(t.id, f);
+    const mine = new Set(files.map((f) => (typeof f === 'string' ? normalizePath(f) : f)));
+    for (const d of Array.isArray(fence?.deletes) ? fence.deletes : []) {
+      if (typeof d !== 'string' || !mine.has(normalizePath(d))) add('unsafe-path', t.id, `${d}: deletes entry is not in files`);
+    }
+  }
+  for (const x of extraPaths) check(null, x);
+  return problems;
+}

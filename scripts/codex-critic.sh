@@ -91,13 +91,19 @@ exact format specified above — no preamble, no text after it."
 # NOTE: --search is a TOP-LEVEL codex flag, so it goes BEFORE `exec`.
 # The prompt goes over stdin (trailing `-`), never argv: argv has a size limit.
 # review/refute/dedupe also treat the working directory as an untrusted project
-# (no project .codex config, hooks or rules) and never ask for approval.
+# (no project .codex config, hooks or rules) and never ask for approval; so do
+# approach/spec/code when CODEX_CRITIC_UNTRUSTED=1 (the foureyes-build runner sets it).
 args=(exec -s read-only -c model_reasoning_effort="$EFFORT")
 [ -n "$MODEL" ] && args+=(-m "$MODEL")
-case "$critic" in review|refute|dedupe)
-  wd="$(pwd -P)"; wd=${wd//\\/\\\\}; wd=${wd//\"/\\\"}   # the path is a TOML basic-string key: escape \ and "
-  args+=(-c "projects={\"$wd\"={trust_level=\"untrusted\"}}" -c approval_policy="never") ;;
+untrusted=""
+case "$critic" in
+  review|refute|dedupe) untrusted=1 ;;
+  approach|spec|code) if [ "${CODEX_CRITIC_UNTRUSTED:-}" = 1 ]; then untrusted=1; fi ;;
 esac
+if [ -n "$untrusted" ]; then
+  wd="$(pwd -P)"; wd=${wd//\\/\\\\}; wd=${wd//\"/\\\"}   # the path is a TOML basic-string key: escape \ and "
+  args+=(-c "projects={\"$wd\"={trust_level=\"untrusted\"}}" -c approval_policy="never")
+fi
 args+=(-)
 #
 # review/refute/dedupe: BYTE-PERFECT pass-through via exec — no capture, no GATE
@@ -113,9 +119,15 @@ fi
 # Only seam modes are timed — review/refute `exec` above, replacing this shell,
 # and their accounting lives in foureyes-review's own run artifacts.
 _t0=$(date +%s)
-out="$(printf '%s' "$prompt" | codex $SEARCH "${args[@]}")"
+rc=0
+out="$(printf '%s' "$prompt" | codex $SEARCH "${args[@]}")" || rc=$?
 _secs=$(( $(date +%s) - _t0 ))
 printf '%s\n' "$out"
+# Codex failed: whatever it printed is not a verdict. No GATE line, same exit status.
+if [ "$rc" -ne 0 ]; then
+  echo "codex-critic: codex exited $rc — the output above is not a usable verdict." >&2
+  exit "$rc"
+fi
 # Deliberately avoids the word "round": stderr is grepped, and a second line
 # saying "round N" would collide with the gate's own messages.
 echo "codex-critic: $critic r$ROUND took ${_secs}s" >&2

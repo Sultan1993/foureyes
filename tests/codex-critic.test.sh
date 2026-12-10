@@ -198,6 +198,30 @@ cd "$WS"; rm -f "$LINK"
 PHYS="$(cd "$WS" && pwd -P)"
 check "13d a symlinked working directory yields the physical path" 'grep -qxF -- "projects={\"$PHYS\"={trust_level=\"untrusted\"}}" args.txt'
 
+echo "--- CODEX_CRITIC_UNTRUSTED=1 isolates approach, spec and code ---"
+V "${CLEAN[@]}"
+wrong=""
+for m in approach spec code; do
+  run "$m" CODEX_CRITIC_UNTRUSTED=1
+  { grep -qxF "projects={\"$WS\"={trust_level=\"untrusted\"}}" args.txt && grep -qxF "approval_policy=never" args.txt && [ "$(tail -n1 args.txt)" = "-" ]; } || wrong="$wrong $m"
+  run "$m" CODEX_CRITIC_UNTRUSTED=0
+  ! grep -q "trust_level" args.txt || wrong="$wrong $m(0)"
+done
+check "14a the switch adds the untrusted-project flags to the three modes only when 1" '[ -z "$wrong" ]'
+run spec CODEX_CRITIC_UNTRUSTED=1
+check "14b the rest of the argv is unchanged" 'grep -qx "read-only" args.txt && grep -qx "model_reasoning_effort=high" args.txt && grep -qx "gpt-6.2-sol" args.txt && grep -qx -- "--search" args.txt'
+
+echo "--- a failing codex fails the wrapper, whatever it printed ---"
+mkdir "$WS/failbin"
+printf '#!/bin/sh\ncat >/dev/null\nprintf "VERDICT: pass\\nSUMMARY: s\\nFINDINGS:\\n- (none)\\n"\nexit 7\n' > "$WS/failbin/codex"
+chmod +x "$WS/failbin/codex"
+for m in approach spec code review refute dedupe; do
+  run "$m" PATH="$WS/failbin:$PATH"
+  check "15 $m exits nonzero when codex does" '[ "$(cat rc.txt)" != 0 ]'
+done
+run spec PATH="$WS/failbin:$PATH"
+check "15b a failed seam call prints no GATE line"  '! grep -q "^GATE:" out.txt && [ "$(cat rc.txt)" = 7 ]'
+
 echo
 echo "codex-critic.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
