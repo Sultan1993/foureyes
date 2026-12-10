@@ -1,5 +1,67 @@
 # Changelog
 
+## [1.4.8](https://github.com/Sultan1993/foureyes/compare/v1.4.7...v1.4.8) (2026-12-10)
+
+
+### Features
+
+* **build:** Agents for runner mode ([436e364](https://github.com/Sultan1993/foureyes/commit/436e364400c405930211a8fce070ba55a95d97ba))
+* **build:** build-exec.mjs: execution-phase logic ([f3c7875](https://github.com/Sultan1993/foureyes/commit/f3c7875f1bfe9c949775a2db20090a7b2aa5dc7b))
+* **build:** build-exec.mjs: execution-phase logic: review fixes ([ef13218](https://github.com/Sultan1993/foureyes/commit/ef1321831919301edae800a147f5cf21fbe35db3))
+* **build:** build-plan.mjs: spec-phase logic ([f565611](https://github.com/Sultan1993/foureyes/commit/f56561178765643128951635206310bd81817fb5))
+* **build:** CLI: run, resume, wait, crash recovery ([ec8af58](https://github.com/Sultan1993/foureyes/commit/ec8af58a26a27f39a16fca7cd20dd7912e1d60f7))
+* **build:** CLI: run, resume, wait, crash recovery: review fixes ([bb33cb7](https://github.com/Sultan1993/foureyes/commit/bb33cb700e9a111050a7bc59e17db3e972587ccd))
+* **build:** code critic gets severity definitions and the review's materiality bar ([25e78f0](https://github.com/Sultan1993/foureyes/commit/25e78f034f93b43db9f5dba50ffe00c8f26eddcf))
+* **build:** Core: state, workspace, calls, git, recovery ([e32b057](https://github.com/Sultan1993/foureyes/commit/e32b057bf1a5a22ef20ae8d272c5a2772375fabb))
+* **build:** Core: state, workspace, calls, git, recovery: review fixes ([d190f41](https://github.com/Sultan1993/foureyes/commit/d190f418efd72960ee9be887ba765bd0cee8ca10))
+* **build:** Fable at medium everywhere, Codex as Astra at medium ([7b1f15b](https://github.com/Sultan1993/foureyes/commit/7b1f15b0d669414ed3182eda02d6919928ce2459))
+* **build:** Live-gate script and fixture brief ([d5cfafd](https://github.com/Sultan1993/foureyes/commit/d5cfafd2dd89721829f9325209aaeb851f082f7e))
+* **build:** One scheduler: file-aware waves ([32aa408](https://github.com/Sultan1993/foureyes/commit/32aa40814e129ade614ce3bf6d4f9d3e2d147cfa))
+* **build:** One scheduler: file-aware waves: review fixes ([5b4163a](https://github.com/Sultan1993/foureyes/commit/5b4163a1d93f53b45ad1cea2f4c1d7bacb2ef8c3))
+* **build:** pipeline-stats: cost from a transcript folder ([98c0e32](https://github.com/Sultan1993/foureyes/commit/98c0e32e368ec783b23fd8954a8e121341b091bf))
+* **build:** pipeline-stats: cost from a transcript folder: review fixes ([2bc0b65](https://github.com/Sultan1993/foureyes/commit/2bc0b65d4e20db5140d652e07986fb014ede063a))
+* **build:** README and docs page ([3edac61](https://github.com/Sultan1993/foureyes/commit/3edac61ff2898a3d9fb83053e449e834194ed058))
+* **build:** README and docs page: CLI corrections ([dabf4b9](https://github.com/Sultan1993/foureyes/commit/dabf4b918546f541440ff29dddea4eca4890b574))
+* **build:** README and docs page: review fixes ([b57c458](https://github.com/Sultan1993/foureyes/commit/b57c458a0ea2a7c263920158ae3b9894cb56a047))
+* **build:** Scaffold: move plan-viz, stub modules, pin fixtures ([63ebf15](https://github.com/Sultan1993/foureyes/commit/63ebf1582f7d7525dd3305ed27703e37c3b89011))
+* **build:** Skill rewrite and brainstorm removal ([254137f](https://github.com/Sultan1993/foureyes/commit/254137f0762b2b019ec75ad0045b4404bc2b9708))
+* **build:** Smoke: writer argv, resume, saved sessions ([b444e91](https://github.com/Sultan1993/foureyes/commit/b444e91d3d9a813600fb4b8e02dc67ffff922d86))
+* **build:** Stage: code seam, final pass, report ([7d741ff](https://github.com/Sultan1993/foureyes/commit/7d741ff6954db82ba9d5f9fc948de4b1ac18d677))
+* **build:** Stage: code seam, final pass, report: review fixes ([af85c92](https://github.com/Sultan1993/foureyes/commit/af85c924901d05ebf67956e76ec00a997132194e))
+* **build:** Stage: execution phase ([4156bba](https://github.com/Sultan1993/foureyes/commit/4156bbad3c2b4630160d3ebc86ac960fc880c2e4))
+* **build:** Stage: spec phase ([bfd81aa](https://github.com/Sultan1993/foureyes/commit/bfd81aab22c8f30bab69fc841e3acb66ec9f686d))
+* **build:** Stage: spec phase: resume after a crash at docs 1 ([4ec531c](https://github.com/Sultan1993/foureyes/commit/4ec531cf16fa7773e206de8cc28d3691db9237f7))
+* **build:** Stage: spec phase: review fixes ([8feedaa](https://github.com/Sultan1993/foureyes/commit/8feedaa8cae399c1cb1e01cb5860062f5923b94a))
+
+
+### Bug Fixes
+
+* **build:** code seam and refuter are told which files the runner owns; live gate prints the whole report on FAIL ([b013491](https://github.com/Sultan1993/foureyes/commit/b013491be8de381d524702bb58937f0955b2086d))
+* **build:** every task brief names the whole spec, so design under a heading naming no file still reaches the implementer ([763ab46](https://github.com/Sultan1993/foureyes/commit/763ab46866b60dc9526161a7691cf82ea1e52bd4))
+* **build:** open Minor findings are listed in the report; a gate's criteria must be readable in its Verify output ([1d32534](https://github.com/Sultan1993/foureyes/commit/1d325349881bad4378676d2626d121b4ba20eee5))
+* **build:** Sol round 1: crash-resume holes, unproven criteria, deadline kills children, streamed redaction, custom default branch ([977f087](https://github.com/Sultan1993/foureyes/commit/977f08761b7017690558420046279398dd8cada2))
+* **build:** Sol round 2: barrier on resume, exact declared paths, mode changes, barrier-output scope, repair reviews, non-blank proofs, resume takes its lock first; live gate uses the M2 as its own builder ([8f538a9](https://github.com/Sultan1993/foureyes/commit/8f538a9dabcfeb56b8cadd95946169e867607430))
+* **build:** task briefs keep the ### subsections of Cross-Task Contracts and Global Constraints ([6421246](https://github.com/Sultan1993/foureyes/commit/6421246574c1327ded6ca45bf2970453bf200207))
+* **hooks:** pre-commit runs the suites without git's location variables ([2f13119](https://github.com/Sultan1993/foureyes/commit/2f131191a58267b98b5ff4033b3093066ec8b679))
+
+
+### Documentation
+
+* **build:** build v2 spec, approaches and critique log ([c9f40a6](https://github.com/Sultan1993/foureyes/commit/c9f40a619eacf55e1a718a996550b38790cf06cf))
+
+
+### Miscellaneous Chores
+
+* **build:** build progress: tasks 1-15 complete ([9b7e434](https://github.com/Sultan1993/foureyes/commit/9b7e434a7db595a282bc4f3c0720a09b4ad82dad))
+* **build:** build v2 complete: all 18 tasks ([81f75df](https://github.com/Sultan1993/foureyes/commit/81f75dfedc09bf1c954ede3296e8fc61a970db3a))
+* **build:** open tasks count as done; skill wording; critics name build's spec phase ([076426d](https://github.com/Sultan1993/foureyes/commit/076426db437d52b6c0619e13bd7e5518dbc41368))
+
+
+### Tests
+
+* **build:** comparison against 1.4.7 on one issue; tasks 16-17 complete ([5cdce35](https://github.com/Sultan1993/foureyes/commit/5cdce355d2076d9f2f5a1ada098093ffeb7c73da))
+* **critic:** codex-critic tests ignore the caller's CODEX_CRITIC_* overrides ([59b7ff3](https://github.com/Sultan1993/foureyes/commit/59b7ff3493a78f2896a4f02c54f9f1bc6ae93ddc))
+
 ## [1.4.7](https://github.com/Sultan1993/foureyes/compare/v1.4.6...v1.4.7) (2026-12-09)
 
 
