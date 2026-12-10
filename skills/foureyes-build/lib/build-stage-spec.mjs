@@ -89,7 +89,8 @@ async function writeSpec(ctx, specPath, { model, session = null, input, check = 
   const r = (await call(session)) ?? (session ? await call(null) : null);
   interrupted(ctx);
   if (!r) return null;
-  const why = ctx.outsideCheck([specPath]);
+  // the run's own docs may sit untracked after a crash before their commit (the index is reset on resume)
+  const why = ctx.outsideCheck([specPath, ...[ctx.state.approachesPath, ctx.state.critiquePath].filter(Boolean)]);
   if (why) throw new Stop('stray-path', why, strayExit(ctx));
   if (r.value.status === 'BLOCKED') throw new Stop('drafter-blocked', String(r.value.note ?? ''));
   return r;
@@ -305,6 +306,8 @@ async function fromBrief(ctx) {
     if (bad.length) throw new Stop(bad[0].kind, bad.map((p) => p.detail).join('; '));
     if (atBase) throw new Stop('path-collision', `${atBase} already exists in the repository`);
     state.specPath = specPath;
+    state.approachesPath = approachesPath;
+    state.critiquePath = `${base()}-critique.md`;
     ensureBranch(ctx);
     state.stage = 'draft';
     ctx.save();
@@ -367,6 +370,7 @@ async function handedIn(ctx) {
 
   state.topic ??= opts.topic ?? slugOf(specPath);
   const critiquePath = /\.md$/.test(specPath) ? specPath.replace(/(-design)?\.md$/, '-critique.md') : `${specPath}-critique.md`;
+  state.critiquePath = critiquePath;
   if (opts.specRounds != null && !opts.skipCritics && state.untracked.includes(critiquePath)) throw new Stop('path-collision', `${critiquePath} is untracked in the worktree`);
   ensureBranch(ctx);
   state.specPath = specPath;

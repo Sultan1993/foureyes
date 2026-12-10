@@ -383,3 +383,18 @@ test('a handed-in spec that does not end in .md gets a critique path of its own,
   assert.equal(clash.ctx.state.reason, 'path-collision');
   assert.equal(spawned(clash), 0);
 });
+
+test('a run killed after staging docs 1 resumes: its own approaches file is not a stray path', async () => {
+  const s = setup((P) => ({ ...FIXTURE, arbiter: { topic: 'note-store', survivors: [1], recommended: 1, merges: [], drops: [], retainedUnknowns: [], assumptions: [] }, writer: [written(P.spec, spec()), written(P.spec, spec())] }), { skipCritics: true });
+  const real = s.ctx.commit;
+  s.ctx.commit = (a) => {
+    if (a.kind === 'docs' && a.n === 1) { s.ctx.git(['add', '-A', '--', ...a.paths]); throw new Error('killed'); }
+    return real(a);
+  };
+  await assert.rejects(m.specPhase(s.ctx), /killed/);
+  s.ctx.close();
+  const ctx = loadRun(s.ctx.runDir, { env: s.env }); // resets the index, as a real resume does
+  assert.equal(await m.specPhase(ctx), 'continue');
+  assert.deepEqual(steps(s.wt, s.base0), ['docs 1', 'docs 2']);
+  assert.equal(sh(s.wt, 'status', '--porcelain', '--untracked-files=all'), '');
+});
