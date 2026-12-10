@@ -16,7 +16,9 @@
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-out="$(bash "$HERE/../tests/run.sh" 2>&1)"; rc=$?
+# git exports its own location to hooks; in a linked worktree GIT_DIR is absolute, so a test running
+# `git -C <temp repo>` would write into this repo (it set core.bare and a test identity once). The suites need none of them.
+out="$(env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_PREFIX bash "$HERE/../tests/run.sh" 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] && exit 0
 
 echo "$out" | sed -n '/^--- summary ---$/,$p'
