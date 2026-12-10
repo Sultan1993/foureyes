@@ -127,7 +127,7 @@ test('--skip-critics makes no Codex call and exits 3; an unavailable seam exits 
 test('a refuted finding is logged rejected and never reaches the fixer; a surviving one is fixed in the round commit', async () => {
   const fx = fixture({
     script: {
-      codex: [verdict(['Important', 'a1 is wrong'], ['Important', 'a1 is odd'])],
+      codex: [verdict(['Important', 'a1 is wrong'], ['Important', 'a1 is odd']), verdict()],
       refute: [{ when: 'a1 is wrong', out: { refuted: true, confirmed: false, reason: 'handled', fact: 'a1.txt:1', severity: 'Minor' } }],
       fix: [{ out: { status: 'DONE', summary: 's', concerns: [], dispositions: [{ finding: 2, disposition: 'fixed', note: 'n' }] }, writes: [{ path: 'a1.txt', content: 'fixed\n' }] }],
     },
@@ -139,8 +139,8 @@ test('a refuted finding is logged rejected and never reaches the fixer; a surviv
   assert.match(log, /- \[Important\] rejected — a1 is wrong/);
   assert.match(log, /- \[Important\] fixed — a1 is odd/);
   assert.equal(fx.read('a1.txt'), 'fixed\n');
-  assert.deepEqual(fx.trail().filter((s) => s.startsWith('code-seam')), ['code-seam - 1']);
-  assert.equal(sh(fx.wt, 'show', '--name-only', '--format=', fx.head()).split('\n').sort().join(','), 'a1.txt,docs/spec-critique.md');
+  assert.deepEqual(fx.trail().filter((s) => s.startsWith('code-seam')), ['code-seam - 1', 'code-seam - 2']);
+  assert.equal(sh(fx.wt, 'show', '--name-only', '--format=', sh(fx.wt, 'rev-parse', 'HEAD~1')).split('\n').sort().join(','), 'a1.txt,docs/spec-critique.md');
   assert.equal(fx.report().exit, 0);
   fx.ctx.close();
 });
@@ -208,6 +208,31 @@ test('commits after reviewedSha and open spec findings are listed under ## Open 
   assert.ok(open.some((o) => o.kind === 'spec-seam' && /spec gap/.test(o.text)));
   assert.equal(fx.report().exit, 0);
   assert.match(fx.md(), /## Open\n\n- \[spec-seam\]/);
+  fx.ctx.close();
+});
+
+test('a spec without .md gets its log beside it and is left untouched', async () => {
+  const fx = fixture({ script: { codex: [verdict()] } });
+  sh(fx.wt, 'mv', 'docs/spec-design.md', 'docs/x.spec'); sh(fx.wt, 'mv', 'docs/spec-design.md.tasks.json', 'docs/x.spec.tasks.json');
+  sh(fx.wt, 'commit', '-q', '-m', 'rename'); fx.ctx.state.headSha = fx.head(); fx.ctx.state.specPath = 'docs/x.spec';
+  const before = fx.read('docs/x.spec');
+  await m.closePhase(fx.ctx);
+  assert.equal(fx.read('docs/x.spec'), before);
+  assert.match(fx.read('docs/x.spec-critique.md'), /## code · round 1/);
+  fx.ctx.close();
+});
+
+test('a later round without a usable verdict makes the seam unavailable (exit 3)', async () => {
+  const fx = fixture({
+    script: {
+      codex: [verdict(['Important', 'a1 odd'])],
+      fix: [{ out: { status: 'DONE', summary: 's', concerns: [], dispositions: [{ finding: 1, disposition: 'fixed', note: 'n' }] }, writes: [{ path: 'a1.txt', content: 'fixed\n' }] }],
+    },
+  });
+  await m.closePhase(fx.ctx);
+  assert.equal(fx.ctx.state.codeRoundsSeen, 1);
+  assert.equal(fx.ctx.state.sol.code, 'unavailable');
+  assert.equal(fx.report().exit, 3);
   fx.ctx.close();
 });
 

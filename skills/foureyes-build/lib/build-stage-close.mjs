@@ -14,6 +14,8 @@ import { repair, verifyAll } from './build-stage-exec.mjs';
 const PASSES = 3;
 const REVIEWER = { agent: 'foureyes-task-reviewer', model: 'sonnet' };
 const readJson = (p) => JSON.parse(readFileSync(p, 'utf8'));
+// The same rule as the spec stage: a spec without .md gets `<spec>-critique.md`.
+const critiqueOf = (specPath) => (/\.md$/.test(specPath) ? specPath.replace(/(-design)?\.md$/, '-critique.md') : `${specPath}-critique.md`);
 const heavy = (f) => f.severity !== 'Minor';
 
 // ---- the spec, its mirror and the tasks ----
@@ -138,7 +140,7 @@ async function codeSeam(ctx, env) {
   const { state, runDir } = ctx;
   if (ctx.opts.skipCritics) { state.sol.code = 'skipped'; ctx.save(); return true; }
   const max = ctx.opts.codeRounds ?? 2;
-  const critique = state.specPath.replace(/(-design)?\.md$/, '-critique.md');
+  const critique = critiqueOf(state.specPath);
   const files = taskFiles(ctx, env);
   for (let k = 1; k <= max; k += 1) {
     const jf = join(runDir, `seam-code-r${k}.json`);
@@ -152,13 +154,14 @@ async function codeSeam(ctx, env) {
       const input = `WORKTREE: ${ctx.worktree}\nBASE_SHA: ${state.baseSha}\nHEAD_SHA: ${head}\nSPEC_DOC: ${state.specPath}\n${k > 1 ? '\nChanged since your last pass: the fixes of the previous round; the critique log beside the spec shows how each finding was decided.\n' : ''}`;
       const r = await ctx.codexCall({ stage: 'code-seam', mode: 'code', input, round: k, maxRounds: max, validate: (o) => !!parseVerdict(o) });
       if (ctx.stopping()) return false;
-      if (!r) { if (k === 1) state.sol.code = 'unavailable'; ctx.save(); return true; }
+      if (!r) { state.sol.code = 'unavailable'; ctx.save(); return true; }
       const v = parseVerdict(r.out);
       ctx.write(`seam-code-r${k}.txt`, r.out);
       rec = { round: k, gate: v.gate, secs: v.secs ?? r.secs, head, findings: v.findings };
       writeFileSync(jf, JSON.stringify(rec, null, 2));
     }
     state.sol.code = 'ran';
+    state.codeRoundsSeen = k;
     state.reviewedSha = rec.head;
     ctx.save();
     if (!rec.dispositions) {
@@ -233,6 +236,7 @@ async function finalPass(ctx, env) {
   const dead = new Map();
   let results = [];
   let green = false;
+  let moved = false;
   for (let pass = 1; pass <= PASSES && !ctx.stopping(); pass += 1) {
     syncMirror(ctx, env);
     const cmds = commandsOf(ctx, env).filter(([c]) => !dead.has(c));
@@ -240,7 +244,7 @@ async function finalPass(ctx, env) {
     if (ctx.stopping()) return false;
     ctx.log(`final pass ${pass}: ${results.length} command(s), ${results.filter((r) => r.code !== 0).length} failing`);
     const bad = results.map((r, i) => ({ r, owner: cmds[i][1][0] })).filter((x) => x.r.code !== 0);
-    let moved = false;
+    moved = false;
     if (!bad.length) {
       const out = (ctx.opts.barrierOutput ?? []).map(normalizePath);
       moved = !!(out.length && ctx.commit({ kind: 'generated', n: nextN(ctx, 'generated'), paths: out, message: 'generated output' }));
@@ -257,7 +261,7 @@ async function finalPass(ctx, env) {
   }
   if (ctx.stopping()) return false;
   const last = new Map([...results.map((r) => [r.command, r]), ...dead]);
-  state.verification = [...last.values()].map((r) => ({ command: r.command, code: r.code, sha: r.sha, ...(r.reason ? { reason: r.reason } : {}) }));
+  state.verification = [...last.values()].map((r) => ({ command: r.command, code: r.code, sha: r.sha, ...(r.reason || moved ? { reason: [r.reason, moved && 'a repair or commit followed this run; no pass was left to check HEAD again'].filter(Boolean).join('; ') } : {}) }));
   state.verifiedSha = green && results.every((r) => r.sha === headNow(ctx)) ? headNow(ctx) : null;
   ctx.save();
   if (!state.verifiedSha) syncMirror(ctx, env); // states a failed repair or re-review changed; nothing is certified on this HEAD anyway
@@ -295,7 +299,7 @@ function report(ctx, env) {
     }
   }
   if (state.reviewedSha && state.reviewedSha !== headNow(ctx)) {
-    const critique = state.specPath.replace(/(-design)?\.md$/, '-critique.md');
+    const critique = critiqueOf(state.specPath);
     const blocks = ctx.git(['log', '--format=@@%h %s', '--name-only', `${state.reviewedSha}..HEAD`]).out.split('@@').filter(Boolean);
     for (const b of blocks) {
       const [head, ...files] = b.split('\n').map((l) => l.trim()).filter(Boolean);
