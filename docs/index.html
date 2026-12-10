@@ -172,7 +172,7 @@ footer{margin-top:5rem;padding-top:1.6rem;border-top:1px solid var(--line);font-
   <h2>Self-review inherits the author's blind spots.</h2>
   <p class="lede">Ask a model to check its own work and it tends to agree with itself. It repeats the assumption that caused the problem, because the assumption is invisible from the inside. Running the critic on a different model family, from a different vendor, gives you a reader that has to reconstruct your intent from the artifact instead of remembering it. It is not a guarantee of catching more — it is a way of not sharing the author's assumptions by default.</p>
   <p class="lede">So the split is structural, not stylistic. Codex is invoked in a read-only sandbox and cannot edit, stage or commit anything. It reads, it reports, and every fix stays on the Claude side.</p>
-  <p class="lede">One Claude session runs the whole thing — it dispatches the workers, owns every commit, and decides what to do with each review. The pages below call it <b>the coordinator</b>.</p>
+  <p class="lede">One Claude session, <b>the coordinator</b>, starts the run, relays the one question to you and reports the result. In <span class="m">build</span> a script, the build runner, calls the models, runs each task&rsquo;s check, makes every commit and writes the report.</p>
 </section>
 
 <section>
@@ -211,7 +211,7 @@ footer{margin-top:5rem;padding-top:1.6rem;border-top:1px solid var(--line);font-
   <div class="gu">
     <div><h4>Codex can't write</h4><p>Every Codex call runs in a read-only sandbox. It can read your repository and run <code>git log</code>, and it cannot modify a single byte. There is no mode in which the reviewer edits your code.</p></div>
     <div><h4>Only the runner commits</h4><p>When several implementers work at once they share one working tree, so none of them may touch git or run commands. The build runner checks that nothing outside the wave&rsquo;s files changed, then commits one task at a time, scoped to that task&rsquo;s own files, with repository hooks switched off for its own git calls.</p></div>
-    <div><h4>Every critic loop ends</h4><p>A reviewer reading a document again always finds one more thing. Each review stage is capped at two passes, after which the author revises once and the pipeline moves on. The cap, not agreement, is what ends the loop.</p></div>
+    <div><h4>Every critic loop ends</h4><p>A reviewer reading a document again always finds one more thing. Each review stage has a round budget (two by default), after which the author revises once and the pipeline moves on. The cap, not agreement, is what ends the loop.</p></div>
     <div><h4>Agreement is never proof</h4><p>Two models liking the same answer is a signal, not a verdict. Nothing is accepted because both agreed; in <span class="m">investigate</span>, a hypothesis is only settled by an observation that could have disproved it.</p></div>
     <div><h4>Findings are recorded with their outcome</h4><p>Every review finding is logged with what became of it — fixed, kept deliberately, or checked and found false — alongside what the round cost. You can see for yourself whether the second model is earning its time.</p></div>
     <div><h4>What the Claude side can do</h4><p>Codex being read-only is only half the picture. Claude <em>does</em> write files, run your build and tests, and create commits — on a branch it makes, never on your default branch, and never merging or pushing unless you say so. It refuses to start on a dirty working tree.</p></div>

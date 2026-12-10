@@ -199,13 +199,23 @@ node build-run.mjs wait   --run-dir <dir> [--timeout <seconds>]
   | 75 | `wait` only: still running, call it again |
 
   Precedence is 2, 4, 3, 0.
-- **`report.json`** (next to `report.md` in the run dir) is what a caller reads:
-  `exit` and `status`; `branch`, `parentBranch`, `baseSha` and the head;
-  `verifiedSha`, the head that an all-green final pass ran on (the run is verified
-  only when it equals the head); `reviewedSha`, the head Codex last saw; `sol`, the
-  state of each Codex step (`proposal`, `spec`, `code`: `ran`, `skipped`,
-  `unavailable` or `not-required`); and `tasks`, each with its state and, per
-  acceptance criterion, its proof.
+- **`report.json`** (next to `report.md` in the run dir) is what a caller reads. Its
+  fields are `status`, `exit` and `reason`; `branch`, `baseSha`, `headSha`,
+  `verifiedSha` and `reviewedSha`; `sol`; `tasks`; `open`; `verification`;
+  `defaults`; `surfaces`; and `cost`.
+  - `verifiedSha` is the head an all-green final pass ran on. The run is verified
+    only when it equals `headSha`. `reviewedSha` is the head Codex last saw.
+  - `sol` holds the state of each Codex step (`proposal`, `spec`, `code`: `ran`,
+    `skipped`, `unavailable` or `not-required`).
+  - `tasks` has one entry per task: `n`, `subject`, `state`, `commits`, and `ac`,
+    one entry per acceptance criterion with whether it is proven and the evidence.
+  - On exit 4, read `open`: each entry has a `kind`, a `ref` and a `text`, and says
+    what is left (a failed or skipped task, a failed gate, a finding that stayed
+    open). `verification` lists each command that ran in the final pass with its
+    exit code and the commit it ran on, so a failing check is named there.
+  - `defaults` lists the unattended choices taken, `surfaces` the files that steer
+    agents and changed on the branch, and `cost` the wall time and the Claude and
+    Codex call counts. `parentBranch` is in `run.json`, not here.
 - **Unattended defaults.** No question is asked: the recommended approach is taken;
   a Claude frontier model that is unavailable is replaced by Opus, recorded; a
   Codex step that is unavailable after three attempts degrades the run to exit 3; a
@@ -251,8 +261,8 @@ repo and run `bash tests/run.sh` — no model calls, a few seconds.
   none of them may touch git. Work is committed at the join, one commit per task,
   scoped to that task's own files, and a file outside the wave stops the run.
 - **Every critic loop ends.** A reviewer reading a document again always finds one
-  more thing. Each stage is capped at two passes, after which the author revises
-  once and the pipeline moves on. The cap, not agreement, is what ends it.
+  more thing. Each review stage has a round budget (two by default; `--spec-rounds` allows
+  one to five, `--code-rounds` one or two), after which the pipeline moves on. The cap, not agreement, is what ends it.
 - **Agreement is never proof.** Two models liking the same answer is a signal, not
   a verdict. In `investigate`, a hypothesis is settled only by an observation that
   could have disproved it.
