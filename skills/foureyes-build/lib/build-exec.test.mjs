@@ -108,8 +108,9 @@ test('renderReport: eight headings, every field, AC lines', () => {
     defaults: ['d1'], surfaces: ['CLAUDE.md'], cost: { wallSecs: 9, claudeCalls: 2, codexCalls: 3 },
   };
   const { md, json } = m.renderReport(run);
-  for (const h of ['Summary', 'Tasks', 'Verification', 'Open items', 'Sol review', 'Defaults taken', 'Instruction surfaces changed', 'Cost']) assert.ok(md.includes(`\n## ${h}\n`), h);
+  for (const h of ['Result', 'Tasks', 'Verification', 'Acceptance criteria', 'Sol', 'Open', 'Instruction surfaces changed', 'Assumptions and defaults taken']) assert.ok(md.includes(`\n## ${h}\n`), h);
   assert.equal((md.match(/^## /gm) ?? []).length, 8);
+  assert.deepEqual(md.match(/^## .*/gm), ['## Result', '## Tasks', '## Verification', '## Acceptance criteria', '## Sol', '## Open', '## Instruction surfaces changed', '## Assumptions and defaults taken']);
   assert.deepEqual(Object.keys(json), ['status', 'exit', 'reason', 'branch', 'baseSha', 'headSha', 'verifiedSha', 'reviewedSha', 'sol', 'tasks', 'open', 'verification', 'defaults', 'surfaces', 'cost']);
   for (const s of ['B1', 'H1', 'R1', 'f1', 'cmd', 'd1', 'CLAUDE.md', 'codexCalls: 3']) assert.ok(md.includes(s), s);
   assert.ok(md.includes('AC: works — PROVEN BY npm test, 3 passing'));

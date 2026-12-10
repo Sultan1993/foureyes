@@ -149,7 +149,7 @@ export function surfacePaths(files) {
   return files.map(normalizePath).filter(f => SURFACE.test(f));
 }
 
-const HEADINGS = ['Summary', 'Tasks', 'Verification', 'Open items', 'Sol review', 'Defaults taken', 'Instruction surfaces changed', 'Cost'];
+const HEADINGS = ['Result', 'Tasks', 'Verification', 'Acceptance criteria', 'Sol', 'Open', 'Instruction surfaces changed', 'Assumptions and defaults taken'];
 
 export function renderReport(run) {
   const ev = id => { const e = run.evidence?.[id]; return Array.isArray(e) ? e : (e?.ac ?? []); };
@@ -170,14 +170,15 @@ export function renderReport(run) {
   const list = (xs, f) => (xs.length ? xs.map(f).join('\n') : '- none');
   const acLine = a => `AC: ${a.criterion} — ${a.proven && a.evidence ? `PROVEN BY ${a.evidence}` : 'UNPROVEN'}`;
   const sec = [
-    ['status', 'exit', 'reason', 'branch', 'baseSha', 'headSha', 'verifiedSha', 'reviewedSha'].map(k => `- ${k}: ${json[k] ?? '-'}`).join('\n'),
-    json.tasks.length ? json.tasks.map(t => [`### ${t.n}. ${t.subject} (${t.state})`, `commits: ${t.commits.join(', ') || '-'}`, ...t.ac.map(acLine)].join('\n')).join('\n\n') : '- none',
+    [...['status', 'exit', 'reason', 'branch', 'baseSha', 'headSha', 'verifiedSha', 'reviewedSha'].map(k => `- ${k}: ${json[k] ?? '-'}`),
+      ...['wallSecs', 'claudeCalls', 'codexCalls'].map(k => `- ${k}: ${cost[k]}`)].join('\n'),
+    json.tasks.length ? json.tasks.map(t => [`### ${t.n}. ${t.subject} (${t.state})`, `commits: ${t.commits.join(', ') || '-'}`].join('\n')).join('\n\n') : '- none',
     list(json.verification, v => `- \`${v.command}\` exit ${v.code} on ${v.sha}`),
-    list(json.open, o => `- [${o.kind}] ${o.ref}: ${o.text}`),
+    json.tasks.some(t => t.ac.length) ? json.tasks.flatMap(t => t.ac.map(acLine)).join('\n') : '- none',
     ['proposal', 'spec', 'code'].map(k => `- ${k}: ${json.sol[k] ?? '-'}`).join('\n'),
-    list(json.defaults, d => `- ${d}`),
+    list(json.open, o => `- [${o.kind}] ${o.ref}: ${o.text}`),
     list(json.surfaces, s => `- ${s}`),
-    `- wallSecs: ${cost.wallSecs}\n- claudeCalls: ${cost.claudeCalls}\n- codexCalls: ${cost.codexCalls}`,
+    list(json.defaults, d => `- ${d}`),
   ];
   return { md: `# foureyes-build report\n\n${HEADINGS.map((h, i) => `## ${h}\n\n${sec[i]}`).join('\n\n')}\n`, json };
 }
