@@ -1,0 +1,31 @@
+{
+  "entries": [
+    {
+      "n": 1,
+      "title": "Flat file",
+      "what": "w1",
+      "cost": "c1",
+      "givesUp": "g1",
+      "checked": "k1"
+    },
+    {
+      "n": 2,
+      "title": "SQLite table",
+      "what": "w2",
+      "cost": "c2",
+      "givesUp": "g2",
+      "checked": "k2"
+    }
+  ],
+  "source": {
+    "1": "codex",
+    "2": "claude"
+  },
+  "picks": {
+    "claude": 2,
+    "codex": 1
+  },
+  "unknowns": [
+    "Must it work offline?"
+  ]
+}

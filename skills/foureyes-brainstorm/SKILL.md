@@ -135,7 +135,7 @@ which means you must read the verdict body yourself rather than trust the gate.
 2. Resolve the wrapper and the viz:
    ```bash
    WRAP="${CLAUDE_PLUGIN_ROOT}/scripts/codex-critic.sh"
-   VIZ="${CLAUDE_PLUGIN_ROOT}/skills/foureyes-brainstorm/lib/plan-viz.mjs"
+   VIZ="${CLAUDE_PLUGIN_ROOT}/skills/foureyes-build/lib/plan-viz.mjs"
    LEDGER="${CLAUDE_PLUGIN_ROOT}/scripts/sol-ledger.mjs"
    ```
    If ANY of these files does not exist (`test -e`), that is a broken install, not a failed critic: STOP

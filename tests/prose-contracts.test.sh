@@ -278,9 +278,9 @@ check "22j the token ceiling is read from the environment, not hardcoded" \
 
 echo "--- inert plan metadata is reported, never honoured ---"
 check "19a plan-viz declares the keys build actually reads" \
-  'grep -q "export const FENCE_KEYS" "$SK/foureyes-brainstorm/lib/plan-viz.mjs"'
+  'grep -q "export const FENCE_KEYS" "$SK/foureyes-build/lib/plan-viz.mjs"'
 check "19b it flags keys nothing reads" \
-  'grep -q "unknown-key" "$SK/foureyes-brainstorm/lib/plan-viz.mjs"'
+  'grep -q "unknown-key" "$SK/foureyes-build/lib/plan-viz.mjs"'
 check "19c build ignores such a field rather than acting on it" \
   'grep -A3 "unknown-key" "$BD" | grep -qi "IGNORE the field"'
 
@@ -518,7 +518,7 @@ for a in implementer implementer-frontier; do
     'has "$AG/foureyes-$a.md" "Cross-Task Contracts" && ! grep -q "Steps" "$AG/foureyes-$a.md"'
 done
 check "29g plan-viz exports no spliceTasks" \
-  '! grep -q "spliceTasks" "$SK/foureyes-brainstorm/lib/plan-viz.mjs"'
+  '! grep -q "spliceTasks" "$SK/foureyes-build/lib/plan-viz.mjs"'
 check "29h foureyes-plan-critic.md no longer exists" \
   '[ ! -f "$AG/foureyes-plan-critic.md" ]'
 

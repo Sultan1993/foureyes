@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "approach": {
+    "options": [
+      {
+        "n": 2,
+        "title": "SQLite table",
+        "what": "w2",
+        "cost": "c2",
+        "givesUp": "g2",
+        "recommended": true
+      },
+      {
+        "n": 1,
+        "title": "Flat file",
+        "what": "w1",
+        "cost": "c1",
+        "givesUp": "g1",
+        "recommended": false
+      }
+    ]
+  },
+  "unknowns": [
+    {
+      "id": "u1",
+      "text": "Must it work offline?"
+    }
+  ]
+}

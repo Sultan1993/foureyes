@@ -21,7 +21,7 @@ your job starts after that.
 ## Codex critic — how to run the code seam
 ```bash
 WRAP="${CLAUDE_PLUGIN_ROOT}/scripts/codex-critic.sh"
-VIZ="${CLAUDE_PLUGIN_ROOT}/skills/foureyes-brainstorm/lib/plan-viz.mjs"
+VIZ="${CLAUDE_PLUGIN_ROOT}/skills/foureyes-build/lib/plan-viz.mjs"
 LEDGER="${CLAUDE_PLUGIN_ROOT}/scripts/sol-ledger.mjs"
 ```
 - Read-only: the wrapper runs `codex exec -s read-only`. All FIXING stays with

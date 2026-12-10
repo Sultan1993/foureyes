@@ -1,0 +1,11 @@
+{
+  "chosen": 1,
+  "by": "user",
+  "answered": [
+    {
+      "q": "Must it work offline?",
+      "a": "Yes"
+    }
+  ],
+  "assumptions": []
+}

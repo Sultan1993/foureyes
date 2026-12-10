@@ -1,0 +1,14 @@
+{
+  "topic": "note-store",
+  "survivors": [
+    2,
+    1
+  ],
+  "recommended": 2,
+  "merges": [],
+  "drops": [],
+  "retainedUnknowns": [
+    "Must it work offline?"
+  ],
+  "assumptions": []
+}

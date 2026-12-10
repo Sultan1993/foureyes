@@ -23,7 +23,7 @@ import { createInterface } from 'node:readline';
 import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { parseTasks, computeWaves, detectProblems } from '../skills/foureyes-brainstorm/lib/plan-viz.mjs';
+import { parseTasks, computeWaves, detectProblems } from '../skills/foureyes-build/lib/plan-viz.mjs';
 
 const PLAN_DIRS = ['foureyes/specs', 'superpowers/specs', 'foureyes/plans', 'superpowers/plans'];
 const TIERS = ['mechanical', 'standard', 'frontier'];
