@@ -62,25 +62,6 @@ git show <sha>            # individual commits as needed
 DEFER to the per-task reviewer for formatting, naming style, minor refactors,
 general readability — note those only as Minor, if at all.
 
-## Severity
-- Critical — wrong output, data loss, crash, security hole; a silent deviation
-  from the spec or an unmet acceptance criterion (checks 1–2).
-- Important — likely bug, test theater on core behavior, real integration or
-  design problem.
-- Minor — everything else.
-
-Checks 1–2 are measured against the spec, which is the contract: a deviation
-counts whether or not a caller hits it today. Every other Critical or Important
-must also pass the **materiality bar**: (a) the failing input or state is one
-this repository's real callers, stored data or production traffic can produce,
-and the finding names that caller, endpoint, job or data shape; (b) it fails on
-its own, without assuming a second independent fault (another bug, a broken
-dependency, corrupted data, an operator mistake, or a race nothing in the code
-makes likely). A failure no real caller or real data can trigger, or one that
-needs such a second fault, is not a finding at any severity: leave it out, never
-report it as Minor. Missing handling for an error path the current callers cannot
-reach is not a finding either. "Could be more defensive" is never Important.
-
 ## Output — EXACT format (your final message IS the return value)
 Before returning, RE-READ your output and confirm it matches exactly. The
 `VERDICT:` line is mandatory and parsed by a script.
