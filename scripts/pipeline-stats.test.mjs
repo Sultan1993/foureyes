@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { summarisePlans, summariseCost, summariseHistory, summariseInvestigations, median, classify, CODEX_ONLY, touchedNear, reviewRecords, summariseReviews, reportReviews } from './pipeline-stats.mjs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 
 const fence = (o) => '```json:metadata\n' + JSON.stringify(o) + '\n```';
 const planFile = (tasks) => {
@@ -322,4 +322,28 @@ test('file-overlap from computeWaves is counted and the wave widths are file-awa
   const s = summarisePlans([planFile([t(0), t(1)])]);
   assert.equal(s.problems['file-overlap'], 1);
   assert.deepEqual(s.widths, [1, 1]);
+});
+
+test('cost: wall clock spans every timestamped record, not only those with usage', async () => {
+  const root = costDir({ 's1.jsonl': [
+    { timestamp: '2026-12-10T10:00:00Z', message: { content: [] } },
+    asst('m1', 'opus', '2026-12-10T10:00:10Z', us(1, 1, 0, 0)),
+    { timestamp: '2026-12-10T10:05:00Z', message: { content: [] } },
+  ] });
+  assert.equal((await summariseCost(root)).wallSecs, 300);
+});
+
+test('cost: the same message id in two files gives one answer in either order', async () => {
+  const small = asst('m1', 'opus', '2026-12-10T10:00:00Z', us(1, 5, 0, 0)), big = asst('m1', 'opus', '2026-12-10T10:00:05Z', us(1, 50, 0, 0));
+  for (const [a, b] of [[small, big], [big, small]]) {
+    const c = await summariseCost(costDir({ 'a.jsonl': [a], 'b.jsonl': [b] }));
+    assert.equal(c.models.opus.output, 50);
+    assert.equal(c.models.opus.messages, 1);
+  }
+});
+
+test('cost: a flag with no value exits 2 instead of swallowing the next flag', () => {
+  const r = spawnSync('node', [new URL('./pipeline-stats.mjs', import.meta.url).pathname, '--cost', '--project', '/tmp', '--session', '--json'], { encoding: 'utf8' });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /--session needs a value/);
 });

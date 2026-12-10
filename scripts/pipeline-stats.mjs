@@ -167,13 +167,16 @@ export async function summariseCost(project, { session, from, to } = {}) {
       let o; try { o = JSON.parse(line); } catch { continue; }
       const t = Date.parse(o.timestamp);
       if (Number.isNaN(t) ? (lo !== -Infinity || hi !== Infinity) : (t < lo || t > hi)) continue;
+      if (!Number.isNaN(t)) { first = Math.min(first, t); last = Math.max(last, t); }
       const m = o.message;
       for (const b of Array.isArray(m?.content) ? m.content : [])
         if (b.type === 'tool_use' && typeof b.input?.command === 'string' && b.input.command.includes('codex-critic.sh')) codex.add(b.id ?? `${rel}:${codex.size}`);
       if (!m?.usage) continue;
-      msgs.set(m.id ?? `anon-${anon++}`, { model: m.model || '(unknown)', u: m.usage });
+      // Streamed copies of one message grow; the largest output is the last. Order-independent across files.
+      const key = m.id ?? `anon-${anon++}`, prev = msgs.get(key);
+      if (!prev || (m.usage.output_tokens || 0) > (prev.u.output_tokens || 0) || ((m.usage.output_tokens || 0) === (prev.u.output_tokens || 0) && t >= prev.t))
+        msgs.set(key, { model: m.model || '(unknown)', u: m.usage, t });
       sessions.add(sid);
-      if (!Number.isNaN(t)) { first = Math.min(first, t); last = Math.max(last, t); }
     }
   }
   const models = {};
@@ -404,7 +407,15 @@ function reportHistory(h) {
 
 async function main(argv) {
   if (argv.includes('--cost')) {
-    const opt = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
+    const opt = (k) => {
+      const i = argv.indexOf(k);
+      if (i < 0) return undefined;
+      if (argv[i + 1] === undefined || argv[i + 1].startsWith('--')) {
+        console.error(`${k} needs a value. Usage: --cost --project <folder> [--session <id>] [--from <iso>] [--to <iso>] [--json]`);
+        process.exit(2);
+      }
+      return argv[i + 1];
+    };
     const project = opt('--project');
     if (!project) { console.error('--cost needs --project <transcript folder>'); process.exit(2); }
     const c = await summariseCost(project, { session: opt('--session'), from: opt('--from'), to: opt('--to') });
