@@ -1,7 +1,416 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import * as m from './build-stage-exec.mjs';
+import { openRun, prepareWorkspace, ensureBranch } from './build-core.mjs';
+import { deriveTasks } from './build-plan.mjs';
+import { makeFakes } from '../test/fakes.mjs';
+
+// No machine's git identity or config may leak in: every git the tests (or the code under test) run inherits this.
+Object.assign(process.env, {
+  GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t',
+  GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
+});
+for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_PREFIX', 'GIT_NAMESPACE', 'GIT_QUARANTINE_PATH']) delete process.env[k];
+
+const made = [];
+const tmp = () => { made.push(realpathSync(mkdtempSync(join(tmpdir(), 'fe-exec-')))); return made.at(-1); };
+process.on('exit', () => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
+const sh = (cwd, ...args) => { const r = spawnSync('git', args, { cwd, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+const jsonl = (file) => (existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+
+// The fake claude. The first input line names the call: write<N>, fix<N>, review<N>, gate<N>, repair[<N>].
+// script.json maps that key to one step per call, in order; a missing step is a plain DONE, pass or {ac: []}.
+const HANDLERS = String.raw`import { readFileSync, appendFileSync, existsSync } from 'node:fs';
+const dir = process.env.FAKES_DIR;
+const seenFile = dir + '/seen.jsonl';
+const seen = () => (existsSync(seenFile) ? readFileSync(seenFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+export async function claude(call) {
+  const script = JSON.parse(readFileSync(dir + '/script.json', 'utf8'));
+  const arg = (k) => { const i = call.argv.indexOf(k); return i < 0 ? null : call.argv[i + 1]; };
+  const head = call.stdin.split('\n')[0];
+  const kind = /^# Repair/.test(head) ? 'repair' : /^# Gate/.test(head) ? 'gate' : /^# Review/.test(head) ? 'review' : /^# Fix/.test(head) ? 'fix' : 'write';
+  const key = kind + (/Task (\d+)/.exec(head)?.[1] ?? '');
+  const i = seen().filter((s) => s.key === key && s.ev === 'start').length;
+  const step = (script[key] ?? [])[i] ?? {};
+  appendFileSync(seenFile, JSON.stringify({ key, i, ev: 'start', t: Date.now(), model: arg('--model'), resume: arg('--resume'), tools: arg('--tools'), stdin: call.stdin }) + '\n');
+  await new Promise((r) => setTimeout(r, step.delayMs ?? 0));
+  appendFileSync(seenFile, JSON.stringify({ key, i, ev: 'end', t: Date.now() }) + '\n');
+  const out = step.out ?? (kind === 'review' ? { spec: 'pass', quality: 'approved', findings: [], ac: [] } : kind === 'gate' ? { ac: [] } : { status: 'DONE', summary: 'did it', concerns: [], needs: '' });
+  return { out, writes: step.writes, exit: step.exit };
+}
+export const codex = () => ({ out: '' });
+`;
+// A Verify command that leaves a start and an end line in the marks file.
+const MARK = join(tmp(), 'mark.mjs');
+writeFileSync(MARK, `import { appendFileSync } from 'node:fs';
+const [file, label, ms = '0'] = process.argv.slice(2);
+appendFileSync(file, JSON.stringify({ label, ev: 'start', t: Date.now() }) + '\\n');
+await new Promise((r) => setTimeout(r, Number(ms)));
+appendFileSync(file, JSON.stringify({ label, ev: 'end', t: Date.now() }) + '\\n');
+`);
+
+const BLOCKED = { status: 'BLOCKED', summary: '', concerns: [], needs: 'cannot do it' };
+const needsFixes = (text) => ({ spec: 'fail', quality: 'needs-fixes', findings: [{ severity: 'Important', text }], ac: [] });
+const put = (path, content) => ({ writes: [{ path, content }] });
+
+const taskMd = (t, i) => {
+  const meta = {
+    files: t.files ?? [], ...(t.deletes ? { deletes: t.deletes } : {}), ...(t.model ? { model: t.model } : {}),
+    modelTier: 'standard', verifyCommand: t.verify ?? 'true', acceptanceCriteria: [`c${i + 1}`], blockedBy: t.blockedBy ?? [],
+  };
+  return `### Task ${i + 1}: T${i + 1}\n\n**Goal:** g${i + 1}\n\n\`\`\`json:metadata\n${JSON.stringify(meta)}\n\`\`\`\n`;
+};
+
+// A repo with a committed spec and mirror, the fakes, and a Ctx on its feature branch.
+// build(mark) → { tasks, script?, opts?, files? }; mark(label, ms) is a shell command that records its run.
+function fixture(build) {
+  const dir = tmp();
+  const marksFile = join(dir, 'marks.jsonl');
+  const { tasks, script = {}, opts = {}, files = {} } = build((label, ms = 0) => `'${process.execPath}' '${MARK}' '${marksFile}' ${label} ${ms}`);
+  const wt = join(tmp(), 'wt');
+  mkdirSync(join(wt, 'docs'), { recursive: true });
+  sh(wt, 'init', '-q', '-b', 'main');
+  const md = `# Demo\n\n## Global Constraints\n\n- none\n\n## Tasks\n\n${tasks.map(taskMd).join('\n')}`;
+  for (const [p, c] of Object.entries({ 'b.txt': 'b\n', 'docs/spec.md': md, ...files })) writeFileSync(join(wt, p), c);
+  writeFileSync(join(wt, 'docs/spec.md.tasks.json'), `${JSON.stringify(deriveTasks('docs/spec.md', md, '2026-12-10T00:00:00.000Z'), null, 2)}\n`);
+  sh(wt, 'add', '.'); sh(wt, 'commit', '-q', '-m', 'init');
+  writeFileSync(join(dir, 'h.mjs'), HANDLERS);
+  writeFileSync(join(dir, 'script.json'), JSON.stringify(script));
+  const fk = makeFakes(dir, join(dir, 'h.mjs'));
+  const ctx = openRun({ worktree: wt, runDir: join(tmp(), 'run'), topic: 'demo', id: 'rid1', env: fk.env, ...opts });
+  prepareWorkspace(ctx); ensureBranch(ctx);
+  ctx.state.specPath = 'docs/spec.md';
+  const calls = (key) => jsonl(join(dir, 'seen.jsonl')).filter((s) => s.key === key && s.ev === 'start');
+  return {
+    wt, ctx, calls,
+    span: (key) => { const s = jsonl(join(dir, 'seen.jsonl')).filter((x) => x.key === key); return { start: s[0].t, end: s[1].t }; },
+    marks: (label) => jsonl(marksFile).filter((x) => x.label === label),
+    state: (n) => ctx.state.tasks[n - 1]?.state,
+    reason: (n) => ctx.state.tasks[n - 1]?.reason,
+    // the run's commit trailers, oldest first, as '<kind> <task|-> <n>'
+    trail: () => (sh(wt, 'log', '--reverse', '--format=%B').match(/^Foureyes-Step: rid1 .*$/gm) ?? []).map((l) => l.replace('Foureyes-Step: rid1 ', '')),
+    pathsOf: (step) => sh(wt, 'show', '--no-renames', '--name-only', '--format=', sh(wt, 'log', '--format=%H', '-F', `--grep=Foureyes-Step: rid1 ${step}`)).split('\n').sort(),
+    shaOf: (step) => sh(wt, 'log', '--format=%H', '-F', `--grep=Foureyes-Step: rid1 ${step}`),
+    status: () => sh(wt, 'status', '--porcelain', '--untracked-files=all'),
+    read: (p) => readFileSync(join(wt, p), 'utf8'),
+    has: (p) => existsSync(join(wt, p)),
+    runFile: (name) => readFileSync(join(ctx.runDir, name), 'utf8'),
+  };
+}
 
 test('build-stage-exec exports its contract names', () => {
-  for (const n of ["execPhase", "repair", "verifyAll"]) assert.ok(n in m, n);
+  for (const n of ['execPhase', 'repair', 'verifyAll']) assert.ok(n in m, n);
+});
+
+test('a two-task wave: writers overlap, Verify waits for both and runs one at a time, a model pin is used', async () => {
+  const fx = fixture((mark) => ({
+    tasks: [{ files: ['a1.txt'], model: 'opus', verify: mark('v1', 200) }, { files: ['a2.txt'], verify: mark('v2', 200) }],
+    script: { write1: [{ ...put('a1.txt', '1'), delayMs: 500 }], write2: [{ ...put('a2.txt', '2'), delayMs: 500 }] },
+  }));
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  const w1 = fx.span('write1'); const w2 = fx.span('write2');
+  assert.ok(w1.start < w2.end && w2.start < w1.end, 'writer calls overlap');
+  const [v1s, v1e] = fx.marks('v1').map((x) => x.t); const [v2s, v2e] = fx.marks('v2').map((x) => x.t);
+  assert.ok(Math.min(v1s, v2s) >= Math.max(w1.end, w2.end), 'no Verify before both writers returned');
+  assert.ok(v1e <= v2s || v2e <= v1s, 'Verify commands do not overlap');
+  assert.equal(fx.calls('write1')[0].model, 'opus');
+  assert.equal(fx.calls('write2')[0].model, 'sonnet');
+  assert.ok(!fx.calls('write1')[0].tools.includes('Bash') && fx.calls('review1')[0].tools.includes('Bash'));
+  assert.deepEqual([fx.state(1), fx.state(2)], ['completed', 'completed']);
+  fx.ctx.close();
+});
+
+test('a wave with a new file, a declared deletion, a rename and a rollback: one path-scoped commit and diff per survivor', async () => {
+  const fx = fixture(() => ({
+    files: { 'gone.txt': 'gone\n', 'old.txt': 'old\n', 'victim.txt': 'victim\n' },
+    tasks: [
+      { files: ['new1.txt'], verify: 'test -f new1.txt' },
+      { files: ['gone.txt'], deletes: ['gone.txt'], verify: 'test ! -e gone.txt' },
+      { files: ['old.txt', 'renamed.txt'], deletes: ['old.txt'], verify: 'test -f renamed.txt && test ! -e old.txt' },
+      { files: ['victim.txt', 'created.txt'], deletes: ['victim.txt'], verify: 'false' },
+    ],
+    script: { write1: [put('new1.txt', 'new\n')], write3: [put('renamed.txt', 'old\n')], write4: [put('created.txt', 'c\n')] },
+  }));
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  assert.deepEqual([1, 2, 3, 4].map(fx.state), ['completed', 'completed', 'completed', 'failed']);
+  assert.equal(fx.calls('write2').length, 0, 'a task that only deletes gets no writer call');
+  assert.ok(fx.has('new1.txt') && !fx.has('gone.txt') && fx.has('renamed.txt') && !fx.has('old.txt'));
+  assert.equal(fx.read('victim.txt'), 'victim\n', 'the rollback restores the deleted file');
+  assert.ok(!fx.has('created.txt'), 'the rollback removes the created file');
+  assert.match(fx.runFile('task-4.failed.diff'), /created\.txt/);
+  assert.match(fx.runFile('task-4.failed.diff'), /victim\.txt/);
+  assert.equal(fx.status(), '');
+  assert.deepEqual(fx.trail().filter((s) => s.startsWith('task')), ['task 0 1', 'task 1 1', 'task 2 1']);
+  assert.deepEqual(fx.pathsOf('task 0 1'), ['new1.txt']);
+  assert.deepEqual(fx.pathsOf('task 1 1'), ['gone.txt']);
+  assert.deepEqual(fx.pathsOf('task 2 1'), ['old.txt', 'renamed.txt']);
+  const d1 = fx.runFile('task-1.diff'); const d3 = fx.runFile('task-3.diff');
+  assert.ok(d1.includes('new1.txt') && !d1.includes('renamed.txt') && !d1.includes('gone.txt'));
+  assert.ok(d3.includes('renamed.txt') && d3.includes('old.txt') && !d3.includes('new1.txt'));
+  assert.ok(fx.runFile('task-2.diff').includes('gone.txt'));
+  fx.ctx.close();
+});
+
+test('a stray path, a moved HEAD or a changed branch after a write phase stops with nothing committed or deleted', async () => {
+  const tasks = [{ files: ['a1.txt', 'gone.txt'], deletes: ['gone.txt'] }];
+  const cases = [
+    { name: 'stray', script: { write1: [{ writes: [{ path: 'a1.txt', content: '1' }, { path: 'stray.txt', content: 's' }] }] }, reason: /^stray-path: .*stray\.txt/ },
+    { name: 'head', script: { write1: [put('a1.txt', '1')] }, after: (wt) => sh(wt, 'commit', '-q', '--allow-empty', '-m', 'someone else'), reason: /^branch-changed: .*HEAD moved/ },
+    { name: 'branch', script: { write1: [put('a1.txt', '1')] }, after: (wt) => sh(wt, 'checkout', '-q', '-b', 'other'), reason: /^branch-changed: .*branch changed/ },
+  ];
+  for (const c of cases) {
+    const fx = fixture(() => ({ tasks, script: c.script, files: { 'gone.txt': 'gone\n' } }));
+    const real = fx.ctx.writeCall;
+    fx.ctx.writeCall = async (a) => { const r = await real(a); c.after?.(fx.wt); return r; };
+    assert.equal(await m.execPhase(fx.ctx), 'stop', c.name);
+    assert.match(fx.ctx.state.reason, c.reason, c.name);
+    assert.equal(fx.ctx.state.status, 'failed', c.name);
+    assert.deepEqual(fx.trail(), [], c.name);
+    assert.ok(fx.has('a1.txt') && fx.has('gone.txt'), `${c.name}: nothing deleted`);
+    if (c.name === 'stray') assert.ok(fx.has('stray.txt'));
+    assert.equal(fx.calls('review1').length, 0, c.name);
+    fx.ctx.close();
+  }
+});
+
+test('a Verify that rewrites a tracked file fails with dirtied-tree', async () => {
+  const fx = fixture(() => ({
+    tasks: [{ files: ['a1.txt'], verify: 'echo x >> b.txt' }, { files: ['a2.txt'] }],
+    script: { write1: [put('a1.txt', '1')], write2: [put('a2.txt', '2')] },
+  }));
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  assert.deepEqual([fx.state(1), fx.state(2)], ['failed', 'completed']);
+  assert.match(fx.reason(1), /dirtied-tree/);
+  assert.ok(fx.calls('fix1').every((c) => c.stdin.includes('dirtied-tree')) && fx.calls('fix1').length === 2);
+  assert.equal(fx.read('b.txt'), 'b\n');
+  assert.equal(fx.status(), '');
+  fx.ctx.close();
+});
+
+test('a failing Verify gets at most 2 fix turns with the exit code, the last 80 lines and the output path', async () => {
+  const fx = fixture(() => ({ tasks: [{ files: ['a1.txt'], verify: 'seq 1 100; exit 3' }], script: { write1: [put('a1.txt', '1')] } }));
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  const fixes = fx.calls('fix1');
+  assert.equal(fixes.length, 2);
+  for (const f of fixes) {
+    assert.ok(f.stdin.includes('Exit code: 3'));
+    assert.ok(f.stdin.includes(join(fx.ctx.runDir, 'task-1.verify.txt')));
+    assert.ok(f.stdin.includes('\n21\n') && f.stdin.endsWith('\n100\n\nFix the cause in your own files, then answer in the same JSON as before.'));
+    assert.ok(!f.stdin.includes('\n20\n'), 'only the last 80 lines');
+    assert.match(f.resume, /^fake-session-/, 'the fix turn resumes the task session');
+  }
+  assert.equal(fx.state(1), 'failed');
+  assert.equal(fx.ctx.state.tasks[0].fixRounds, 2);
+  assert.ok(!fx.has('a1.txt'));
+  assert.deepEqual(fx.trail(), ['progress - 1']);
+  fx.ctx.close();
+});
+
+test('after a rollback every survivor is verified again, and one that passed only with the rolled-back change is not committed', async () => {
+  const fx = fixture((mark) => ({
+    // task 3's Verify passes only while c1.txt is not committed yet: a commit before a re-verification would fail it
+    tasks: [{ files: ['a1.txt'], verify: 'false' }, { files: ['b1.txt'], verify: `${mark('b')} && test -f a1.txt` },
+      { files: ['c1.txt'], verify: `${mark('c')} && ! git cat-file -e HEAD:c1.txt` }],
+    script: { write1: [put('a1.txt', '1')], write2: [put('b1.txt', '2')], write3: [put('c1.txt', '3')] },
+  }));
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  assert.deepEqual([1, 2, 3].map(fx.state), ['failed', 'failed', 'completed']);
+  assert.deepEqual(fx.trail(), ['task 2 1', 'progress - 1']);
+  // c: the first pass, again after task 1 was rolled back, again after task 2 was rolled back
+  assert.equal(fx.marks('c').filter((x) => x.ev === 'start').length, 3);
+  assert.ok(fx.marks('b').filter((x) => x.ev === 'start').length >= 2, 'task 2 was verified again without task 1\'s change');
+  assert.ok(!fx.has('a1.txt') && !fx.has('b1.txt') && fx.has('c1.txt'));
+  assert.equal(fx.status(), '');
+  fx.ctx.close();
+});
+
+test('findings after 2 review rounds: the task ends open with its commits, its dependant runs, the latest review is saved', async () => {
+  const fx = fixture(() => ({
+    tasks: [{ files: ['a1.txt'] }, { files: ['a2.txt'], blockedBy: [1] }],
+    script: {
+      write1: [put('a1.txt', 'v1')], fix1: [put('a1.txt', 'v2'), put('a1.txt', 'v3')], write2: [put('a2.txt', '2')],
+      review1: [{ out: needsFixes('f1') }, { out: needsFixes('f2') }, { out: needsFixes('f3') }],
+    },
+  }));
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  assert.deepEqual([fx.state(1), fx.state(2)], ['open', 'completed']);
+  assert.deepEqual(fx.trail(), ['task 0 1', 'review-fix 0 1', 'review-fix 0 2', 'progress - 1', 'task 1 1', 'progress - 2']);
+  assert.equal(fx.calls('review1').length, 3);
+  assert.deepEqual(fx.calls('fix1').map((c) => /- \[Important\] (f\d)/.exec(c.stdin)[1]), ['f1', 'f2']);
+  assert.equal(JSON.parse(fx.runFile('task-1.review.json')).findings[0].text, 'f3');
+  assert.equal(fx.read('a1.txt'), 'v3');
+  assert.ok(fx.runFile('task-1.diff').includes('review fix'), 'the diff is rebuilt with the review-fix commits');
+  fx.ctx.close();
+});
+
+test('a review fix whose Verify keeps failing is discarded back to the task commit', async () => {
+  const fx = fixture(() => ({
+    tasks: [{ files: ['a1.txt'], verify: 'grep -q good a1.txt' }],
+    script: { write1: [put('a1.txt', 'good\n')], review1: [{ out: needsFixes('f1') }], fix1: [put('a1.txt', 'bad1\n'), put('a1.txt', 'bad2\n'), put('a1.txt', 'bad3\n')] },
+  }));
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  assert.equal(fx.state(1), 'open');
+  assert.match(fx.reason(1), /discarded/);
+  assert.deepEqual(fx.trail(), ['task 0 1', 'progress - 1']);
+  assert.equal(fx.calls('fix1').length, 3);
+  assert.equal(fx.calls('review1').length, 1);
+  assert.equal(fx.read('a1.txt'), 'good\n');
+  assert.equal(fx.status(), '');
+  fx.ctx.close();
+});
+
+test('--barrier runs after each wave\'s commits and its output is committed as generated', async () => {
+  const fx = fixture((mark) => ({
+    tasks: [{ files: ['a1.txt'] }, { files: ['a2.txt'], blockedBy: [1] }],
+    script: { write1: [put('a1.txt', '1')], write2: [put('a2.txt', '2')] },
+    opts: { barrier: `mkdir -p gen && git log -1 --format=%s > gen/out.txt && ${mark('barrier')}`, barrierOutput: ['gen'] },
+  }));
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  assert.deepEqual(fx.trail(), ['task 0 1', 'generated - 1', 'progress - 1', 'task 1 1', 'generated - 2', 'progress - 2']);
+  assert.deepEqual(fx.pathsOf('generated - 1'), ['gen/out.txt']);
+  assert.equal(sh(fx.wt, 'show', `${fx.shaOf('generated - 1')}:gen/out.txt`), 'Task 1: T1', 'the barrier saw the wave\'s commit');
+  assert.equal(fx.read('gen/out.txt'), 'Task 2: T2\n');
+  assert.equal(fx.marks('barrier').filter((x) => x.ev === 'start').length, 2);
+  assert.equal(fx.status(), '');
+  fx.ctx.close();
+});
+
+test('a barrier that changes anything outside --barrier-output fails', async () => {
+  const fx = fixture(() => ({
+    tasks: [{ files: ['a1.txt'] }], script: { write1: [put('a1.txt', '1')] },
+    opts: { barrier: 'mkdir -p gen && echo g > gen/out.txt && echo x > junk.txt', barrierOutput: ['gen'] },
+  }));
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  assert.deepEqual(fx.trail(), ['task 0 1', 'progress - 1'], 'no generated commit');
+  assert.equal(fx.calls('repair').length, 2, 'the failing barrier went to repair');
+  assert.ok(fx.calls('repair')[0].stdin.includes('dirtied-tree') && fx.calls('repair')[0].stdin.includes('- a1.txt'));
+  assert.match(fx.runFile('run.log'), /barrier failed/);
+  assert.ok(!fx.has('junk.txt'));
+  assert.equal(fx.state(1), 'completed');
+  fx.ctx.close();
+});
+
+test('a gate others depend on runs after the wave\'s commits; a gate nothing depends on does not run', async () => {
+  const answer = { ac: [{ criterion: 'c2', proven: true, evidence: 'shown' }] };
+  const fx = fixture((mark) => ({
+    tasks: [
+      { files: ['a1.txt'] },
+      { files: [], blockedBy: [1], verify: `git cat-file -e HEAD:a3.txt && ${mark('gate2')}` },
+      { files: ['a3.txt'], blockedBy: [1] },
+      { files: ['a4.txt'], blockedBy: [2] },
+      { files: [], blockedBy: [4], verify: mark('gate5') },
+    ],
+    script: { write1: [put('a1.txt', '1')], write3: [put('a3.txt', '3')], write4: [put('a4.txt', '4')], gate2: [{ out: answer }] },
+  }));
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  assert.deepEqual([1, 2, 3, 4, 5].map(fx.state), ['completed', 'completed', 'completed', 'completed', undefined]);
+  assert.equal(fx.marks('gate2').filter((x) => x.ev === 'start').length, 1);
+  assert.equal(fx.marks('gate5').length, 0);
+  assert.deepEqual(JSON.parse(fx.runFile('task-2.review.json')), answer);
+  assert.ok(fx.calls('gate2')[0].stdin.includes('Exit code: 0'));
+  assert.equal(fx.calls('gate5').length, 0);
+  fx.ctx.close();
+});
+
+test('repair commits only on a passing check, re-reviews the touched task once, and discards after 2 failed attempts; verifyAll', async () => {
+  const fx = fixture(() => ({
+    tasks: [{ files: ['a1.txt'], verify: '! grep -q broken a1.txt' }],
+    script: {
+      write1: [put('a1.txt', 'v1\n')], review1: [{}, { out: needsFixes('after repair') }],
+      repair: [put('a1.txt', 'r1\n'), put('a1.txt', 'r2\n'), put('a1.txt', 'broken\n'), put('a1.txt', 'x2\n')],
+    },
+  }));
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  assert.equal(fx.state(1), 'completed');
+
+  let checks = 0;
+  const fixed = await m.repair(fx.ctx, {
+    label: 'final check', files: ['a1.txt'], evidence: 'it fails',
+    check: async () => { checks += 1; assert.ok(!fx.trail().some((s) => s.startsWith('repair')), 'no commit before the check passes'); return checks === 2 || 'still failing'; },
+  });
+  assert.equal(fixed, 'fixed');
+  assert.deepEqual(fx.trail(), ['task 0 1', 'progress - 1', 'repair - 1']);
+  assert.deepEqual(fx.pathsOf('repair - 1'), ['a1.txt']);
+  assert.equal(fx.read('a1.txt'), 'r2\n');
+  assert.ok(fx.calls('repair')[0].stdin.includes('it fails') && fx.calls('repair')[1].stdin.includes('still failing'));
+  assert.equal(fx.calls('repair')[0].model, 'fable');
+  assert.equal(fx.calls('review1').length, 2, 'one re-review of the touched task');
+  assert.equal(fx.state(1), 'open');
+  assert.equal(JSON.parse(fx.runFile('task-1.review.json')).findings[0].text, 'after repair');
+
+  checks = 0;
+  const failed = await m.repair(fx.ctx, { label: 'final check', files: ['a1.txt'], evidence: 'it fails', check: async () => { checks += 1; return false; } });
+  assert.equal(failed, 'failed');
+  assert.equal(checks, 1, 'a failing Verify of the touched task ends the attempt before the caller\'s check');
+  assert.equal(fx.calls('repair').length, 4);
+  assert.equal(fx.read('a1.txt'), 'r2\n', 'the uncommitted change is discarded back to HEAD');
+  assert.equal(fx.status(), '');
+  assert.match(fx.runFile('repair-final-check.failed.diff'), /x2/);
+  assert.deepEqual(fx.trail(), ['task 0 1', 'progress - 1', 'repair - 1']);
+  assert.equal(fx.calls('review1').length, 2);
+
+  const head = sh(fx.wt, 'rev-parse', 'HEAD');
+  const all = await m.verifyAll(fx.ctx, ['true', 'exit 7', 'echo z > junk.txt']);
+  assert.deepEqual(all.map((r) => [r.command, r.code, r.sha]), [['true', 0, head], ['exit 7', 7, head], ['echo z > junk.txt', 1, head]]);
+  assert.equal(all[2].reason, 'dirtied-tree');
+  assert.ok(!fx.has('junk.txt'));
+  fx.ctx.close();
+});
+
+test('recovery: a committed task goes on to its review, an uncommitted one runs cold, no step repeats', async () => {
+  const fx = fixture(() => ({
+    tasks: [{ files: ['a1.txt'] }, { files: ['a2.txt'], blockedBy: [1] }],
+    script: { write1: [put('a1.txt', '1')], write2: [put('a2.txt', '2')] },
+  }));
+  let stopped = false;
+  const real = fx.ctx.readCall;
+  fx.ctx.readCall = async (a) => { stopped = true; return real(a); };
+  fx.ctx.stopping = () => stopped;
+  assert.equal(await m.execPhase(fx.ctx), 'stop');
+  assert.deepEqual(fx.trail(), ['task 0 1']);
+  assert.equal(fx.state(1), 'reviewing');
+  // what a kill leaves behind: half a review fix in a committed file, and a later task caught while writing
+  stopped = false;
+  fx.ctx.readCall = real;
+  writeFileSync(join(fx.wt, 'a1.txt'), 'half a fix');
+  writeFileSync(join(fx.wt, 'a2.txt'), 'partial');
+  fx.ctx.state.tasks[1] = { state: 'writing', session: 's', fixRounds: 0, reviewRounds: 0, reason: null };
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  assert.deepEqual([fx.state(1), fx.state(2)], ['completed', 'completed']);
+  assert.deepEqual(fx.trail(), ['task 0 1', 'progress - 1', 'task 1 1', 'progress - 2']);
+  assert.equal(fx.calls('write1').length, 1);
+  assert.equal(fx.calls('review1').length, 1);
+  assert.ok(fx.calls('write2')[0].stdin.includes('interrupted attempt') && fx.calls('write2')[0].resume === null);
+  assert.ok(!fx.calls('write1')[0].stdin.includes('interrupted attempt'));
+  assert.equal(sh(fx.wt, 'show', 'HEAD:a1.txt'), '1');
+  assert.equal(fx.status(), '');
+  fx.ctx.close();
+});
+
+test('BLOCKED is re-dispatched once one tier up; no change fails; dependants are skipped; one progress commit per wave', async () => {
+  const fx = fixture(() => ({
+    tasks: [
+      { files: ['a1.txt'] }, { files: ['a2.txt'] }, { files: ['a3.txt'] }, { files: ['a4.txt'], blockedBy: [3] },
+      { files: [], blockedBy: [1], verify: 'false' }, { files: ['a6.txt'], blockedBy: [5] },
+    ],
+    script: { write1: [{ out: BLOCKED }, put('a1.txt', '1')], write2: [{ out: BLOCKED }, { out: BLOCKED }] },
+  }));
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  assert.deepEqual([1, 2, 3, 4, 5, 6].map(fx.state), ['completed', 'failed', 'failed', 'skipped', 'failed', 'skipped']);
+  assert.deepEqual(fx.calls('write1').map((c) => c.model), ['sonnet', 'fable']);
+  assert.equal(fx.calls('write2').length, 2, 'one re-dispatch, then failed');
+  assert.match(fx.reason(2), /BLOCKED/);
+  assert.match(fx.reason(3), /no-change/);
+  assert.equal(fx.calls('write4').length + fx.calls('write6').length, 0);
+  assert.equal(fx.calls('gate5').length, 0, 'a nonzero gate Verify fails without a model call');
+  assert.equal(fx.calls('repair5').length, 2);
+  assert.deepEqual(fx.trail(), ['task 0 1', 'progress - 1', 'progress - 2']);
+  for (const p of ['progress - 1', 'progress - 2']) assert.deepEqual(fx.pathsOf(p), ['docs/spec.md.tasks.json']);
+  assert.deepEqual(JSON.parse(fx.read('docs/spec.md.tasks.json')).tasks.map((t) => t.status), ['completed', 'failed', 'failed', 'skipped', 'failed', 'skipped']);
+  assert.equal(fx.status(), '');
+  fx.ctx.close();
 });
