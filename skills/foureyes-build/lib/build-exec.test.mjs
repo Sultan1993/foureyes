@@ -58,6 +58,14 @@ test('composeBrief: a shared section keeps its ### subsections, and they never c
   assert.ok(!b.includes('body'));
 });
 
+test('composeBrief: names the whole spec when given its path, before the task text', () => {
+  const spec = '# S\n\n## Design\n\n### Phases\n\nPHASES with no file name\n\n## Tasks\n\n### Task 1\n\nbody';
+  const t = T(0, ['lib/x.mjs']), b = m.composeBrief(spec, t, 'docs/s-design.md');
+  assert.ok(!b.includes('PHASES'), 'a section naming none of the files stays out');
+  assert.ok(b.includes('`docs/s-design.md`') && b.indexOf('## The whole spec') < b.indexOf(t.description.trim()), b);
+  assert.ok(!m.composeBrief(spec, t).includes('## The whole spec'));
+});
+
 test('strayPaths: rename target, spaces, initial untracked, allowed', () => {
   const st = [' M ok.js', '?? init.txt', '?? "has space.txt"', 'R  old.js -> new.js', 'R  "a b.js" -> "c d.js"', '?? stray.js'].join('\n');
   assert.deepEqual(m.strayPaths(st, ['init.txt'], ['ok.js']), ['has space.txt', 'old.js', 'new.js', 'a b.js', 'c d.js', 'stray.js']);

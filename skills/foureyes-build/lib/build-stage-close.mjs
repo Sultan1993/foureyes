@@ -34,7 +34,7 @@ function load(ctx) {
     const f = t.fence ?? {};
     return { ...t, n: t.id + 1, raw: tasksJson.tasks[i], verify: f.verifyCommand, criteria: f.acceptanceCriteria ?? [], files: (f.files ?? []).map(normalizePath) };
   });
-  return { spec: readFileSync(specAbs, 'utf8'), mirror, mirrorText, tasksJson, tasks, byId: new Map(tasks.map((t) => [t.id, t])) };
+  return { spec: readFileSync(specAbs, 'utf8'), specPath: ctx.state.specPath, mirror, mirrorText, tasksJson, tasks, byId: new Map(tasks.map((t) => [t.id, t])) };
 }
 
 const stateOf = (ctx, t) => ctx.state.tasks[t.id]?.state;
@@ -232,7 +232,7 @@ async function repairOwner(ctx, env, r, owner) {
 async function reviewGate(ctx, env, t, r) {
   const v = await ctx.readCall({
     stage: 'final', role: 'gate', task: t.id, ...REVIEWER, validate: (x) => okGate(x, t.criteria),
-    input: [`# Gate review of Task ${t.n} (gate mode: the task has no files)`, composeBrief(env.spec, t), `## The Verify evidence\n\n${evidence(r.command, r)}`].join('\n\n'),
+    input: [`# Gate review of Task ${t.n} (gate mode: the task has no files)`, composeBrief(env.spec, t, env.specPath), `## The Verify evidence\n\n${evidence(r.command, r)}`].join('\n\n'),
   });
   if (v) ctx.write(`task-${t.n}.review.json`, `${JSON.stringify(v, null, 2)}\n`);
   const proven = !!v && t.criteria.every((c) => v.ac.find((a) => a.criterion === c).proven);

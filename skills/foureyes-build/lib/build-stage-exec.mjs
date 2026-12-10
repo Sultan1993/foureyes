@@ -31,7 +31,7 @@ function load(ctx) {
       files: (f.files ?? []).map(normalizePath), deletes: (f.deletes ?? []).map(normalizePath),
     };
   });
-  return { spec: readFileSync(specAbs, 'utf8'), mirror, mirrorText, tasksJson, tasks, byId: new Map(tasks.map((t) => [t.id, t])) };
+  return { spec: readFileSync(specAbs, 'utf8'), specPath: ctx.state.specPath, mirror, mirrorText, tasksJson, tasks, byId: new Map(tasks.map((t) => [t.id, t])) };
 }
 
 const entry = (ctx, t) => (ctx.state.tasks[t.id] ??= { state: 'pending', session: null, fixRounds: 0, reviewRounds: 0, reason: null });
@@ -143,7 +143,7 @@ export async function verifyAll(ctx, commands) {
 
 // ---- writers ----
 const newRec = (env, t) => ({
-  t, brief: composeBrief(env.spec, t), who: { agent: (TIER[t.fence?.modelTier] ?? TIER.standard).agent, model: resolveModel(t) },
+  t, brief: composeBrief(env.spec, t, env.specPath), who: { agent: (TIER[t.fence?.modelTier] ?? TIER.standard).agent, model: resolveModel(t) },
   fixes: 0, ev: null, dead: null, rolledBack: false,
 });
 const went = (w) => !!w && ['DONE', 'DONE_WITH_CONCERNS'].includes(w.value.status);
@@ -319,7 +319,7 @@ export async function repair(ctx, { label, files: given, evidence: first, check 
     // verdict for the wave's review step instead of being reviewed twice.
     await pool(touched, async (t) => {
       entry(ctx, t).summary = w.value.summary;
-      const v = await review(ctx, { t, brief: composeBrief(env.spec, t), ev: evs.get(t.id) });
+      const v = await review(ctx, { t, brief: composeBrief(env.spec, t, env.specPath), ev: evs.get(t.id) });
       if (ctx.state.tasks[t.id].state === 'committed') (ctx.reviewed ??= new Map()).set(t.id, v);
       else if (v && !reviewPassed(v, t.criteria)) set(ctx, t, 'open', `needs fixes after the repair of ${label}`);
     });
@@ -368,7 +368,7 @@ async function gate(ctx, env, t) {
   }
   const v = await ctx.readCall({
     stage: 'waves', role: 'gate', task: t.id, ...REVIEWER, validate: (x) => okGate(x, t.criteria),
-    input: [`# Gate review of Task ${t.n} (gate mode: the task has no files)`, composeBrief(env.spec, t), `## The Verify evidence\n\n${evidence(t.verify, ev)}`].join('\n\n'),
+    input: [`# Gate review of Task ${t.n} (gate mode: the task has no files)`, composeBrief(env.spec, t, env.specPath), `## The Verify evidence\n\n${evidence(t.verify, ev)}`].join('\n\n'),
   });
   if (ctx.stopping()) return;
   if (v) ctx.write(`task-${t.n}.review.json`, `${JSON.stringify(v, null, 2)}\n`);

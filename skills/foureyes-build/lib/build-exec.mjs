@@ -58,7 +58,9 @@ function chunks(md) {
   return out.map(c => ({ ...c, text: c.lines.join('\n').trimEnd() }));
 }
 
-export function composeBrief(specMarkdown, task) {
+// The design sections that name a task's files, plus where the whole spec is: design written under a heading
+// that names no file still reaches the implementer, who has Read.
+export function composeBrief(specMarkdown, task, specPath) {
   const cs = chunks(specMarkdown);
   // A shared section runs to the next ## heading: its ### subsections are part of it.
   const pick = k => {
@@ -70,7 +72,8 @@ export function composeBrief(specMarkdown, task) {
   const files = (fenceOf(task).files ?? []).map(normalizePath);
   const needles = [...new Set(files.flatMap(f => [f, f.split('/').pop()]))];
   const design = cs.filter(c => !c.excl && needles.some(n => c.text.includes(n))).map(c => c.text);
-  return [pick('global constraints'), pick('cross-task contracts'), ...design, (task.description ?? '').trim()]
+  const whole = specPath ? `## The whole spec\n\nThis brief is cut from \`${specPath}\`. Read any part of it you need, such as design written under a heading that names none of your files.` : '';
+  return [pick('global constraints'), pick('cross-task contracts'), ...design, whole, (task.description ?? '').trim()]
     .filter(Boolean).join('\n\n');
 }
 
