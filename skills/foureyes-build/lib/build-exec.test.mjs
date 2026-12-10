@@ -50,6 +50,14 @@ test('composeBrief: order and shared leading part', () => {
   assert.ok(ba.startsWith(lead));
 });
 
+test('composeBrief: a shared section keeps its ### subsections, and they never count as design', () => {
+  const spec = '# S\n\n## Design\n\n### Parser\n\nuses `lib/x.mjs`\n\n## Cross-Task Contracts\n\n### CLI\n\nCLI-CONTRACT lib/x.mjs\n\n### Run dir\n\nRUNDIR-CONTRACT\n\n## Global Constraints\n\nGLOBAL\n\n### Tests\n\nTEST-POLICY\n\n## Tasks\n\n### Task 1\n\nbody';
+  const b = m.composeBrief(spec, T(0, ['lib/x.mjs']));
+  for (const k of ['GLOBAL', 'TEST-POLICY', '### CLI', 'CLI-CONTRACT', 'RUNDIR-CONTRACT', '### Parser']) assert.ok(b.includes(k), `${k} missing:\n${b}`);
+  assert.equal(b.split('CLI-CONTRACT').length, 2, 'a contract subsection that names the file is not repeated as design');
+  assert.ok(!b.includes('body'));
+});
+
 test('strayPaths: rename target, spaces, initial untracked, allowed', () => {
   const st = [' M ok.js', '?? init.txt', '?? "has space.txt"', 'R  old.js -> new.js', 'R  "a b.js" -> "c d.js"', '?? stray.js'].join('\n');
   assert.deepEqual(m.strayPaths(st, ['init.txt'], ['ok.js']), ['has space.txt', 'old.js', 'new.js', 'a b.js', 'c d.js', 'stray.js']);

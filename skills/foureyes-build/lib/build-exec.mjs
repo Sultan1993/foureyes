@@ -60,7 +60,13 @@ function chunks(md) {
 
 export function composeBrief(specMarkdown, task) {
   const cs = chunks(specMarkdown);
-  const pick = k => cs.find(c => c.special === k && c.level === 2)?.text;
+  // A shared section runs to the next ## heading: its ### subsections are part of it.
+  const pick = k => {
+    const i = cs.findIndex(c => c.special === k && c.level === 2);
+    if (i < 0) return undefined;
+    const end = cs.findIndex((c, n) => n > i && c.level === 2);
+    return cs.slice(i, end < 0 ? undefined : end).map(c => c.text).join('\n\n');
+  };
   const files = (fenceOf(task).files ?? []).map(normalizePath);
   const needles = [...new Set(files.flatMap(f => [f, f.split('/').pop()]))];
   const design = cs.filter(c => !c.excl && needles.some(n => c.text.includes(n))).map(c => c.text);
