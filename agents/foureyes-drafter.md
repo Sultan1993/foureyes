@@ -217,6 +217,10 @@ Task rules:
   which files the change touches. Its `Verify` command and `acceptanceCriteria` are
   the whole contract, and each criterion must name an observable, a way to capture
   it, and an exact pass/fail value — "works correctly" is not a criterion.
+  A gate's only evidence is what its `Verify` prints: every criterion must be
+  readable in that output, so a check it needs (a `git status`, a count) goes into
+  the `Verify` command itself. A clean tree after the command is the runner's own
+  check, never a criterion.
 - A `Verify` command or acceptance criterion may reference only: paths in the
   task's own Files, names in `## Cross-Task Contracts`, or names that already
   exist in the repo. Anything else is a name the implementer has to guess.

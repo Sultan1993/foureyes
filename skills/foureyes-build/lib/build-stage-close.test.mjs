@@ -200,14 +200,17 @@ test('the final pass: a failing Verify leaves no verifiedSha; the report names t
   ok.ctx.close();
 });
 
-test('commits after reviewedSha and open spec findings are listed under ## Open without changing the exit', async () => {
+test('commits after reviewedSha, open spec findings and an open Minor code finding are listed under ## Open without changing the exit', async () => {
   const fx = fixture({ script: { codex: [{ out: 'VERDICT: pass\nSUMMARY: s\nFINDINGS:\n- [Minor] nit\n' }] } });
   writeFileSync(join(fx.ctx.runDir, 'seam-spec-r1.json'), JSON.stringify({ round: 1, gate: 'final', findings: [{ i: 1, severity: 'Important', text: 'spec gap' }], dispositions: [{ i: 1, disposition: 'open', note: '' }] }));
   await m.closePhase(fx.ctx);
   const open = fx.report().open;
   assert.ok(open.some((o) => o.kind === 'spec-seam' && /spec gap/.test(o.text)));
+  assert.ok(open.some((o) => o.kind === 'code-seam' && /nit/.test(o.text)), JSON.stringify(open));
   assert.equal(fx.report().exit, 0);
-  assert.match(fx.md(), /## Open\n\n- \[spec-seam\]/);
+  const openMd = fx.md().split('## Open\n\n')[1].split('\n## ')[0];
+  assert.match(openMd, /^- \[spec-seam\]/m);
+  assert.match(openMd, /^- \[code-seam\].*nit/m);
   fx.ctx.close();
 });
 

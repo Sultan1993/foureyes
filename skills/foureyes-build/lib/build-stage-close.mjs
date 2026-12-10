@@ -299,13 +299,14 @@ function report(ctx, env) {
   for (const { k, rec } of seamRecords(ctx, 'code')) {
     for (const d of rec.dispositions ?? []) {
       const f = rec.findings.find((x) => x.i === d.i);
-      if (d.disposition === 'open' && heavy(f)) blocking.push({ kind: 'code-seam', ref: `round ${k} finding ${f.i}`, text: f.text.replace(/\s+/g, ' ') });
+      // An open Minor is listed but never blocks; dropping it made a report say nothing was open when something was.
+      if (d.disposition === 'open') (heavy(f) ? blocking : info).push({ kind: 'code-seam', ref: `round ${k} finding ${f.i}`, text: f.text.replace(/\s+/g, ' ') });
     }
   }
   for (const { k, rec } of seamRecords(ctx, 'spec')) {
     for (const d of rec.dispositions ?? []) {
       const f = rec.findings.find((x) => x.i === d.i);
-      if (d.disposition === 'open' && heavy(f)) info.push({ kind: 'spec-seam', ref: `round ${k} finding ${f.i}`, text: f.text.replace(/\s+/g, ' ') });
+      if (d.disposition === 'open') info.push({ kind: 'spec-seam', ref: `round ${k} finding ${f.i}`, text: f.text.replace(/\s+/g, ' ') });
     }
   }
   if (state.reviewedSha && state.reviewedSha !== headNow(ctx)) {
