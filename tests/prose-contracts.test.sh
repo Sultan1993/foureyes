@@ -316,8 +316,8 @@ for a in drafter implementer implementer-frontier task-reviewer approach-arbiter
 done
 check "27b mechanical and standard both run medium" \
   'awk "/^---/{n++} n==1 && /^effort:/{print \$2}" "$AG/foureyes-implementer.md" | grep -qx medium'
-check "27c frontier runs high" \
-  'awk "/^---/{n++} n==1 && /^effort:/{print \$2}" "$AG/foureyes-implementer-frontier.md" | grep -qx high'
+check "27c frontier runs medium (Fable, not effort, is what the tier buys)" \
+  'awk "/^---/{n++} n==1 && /^effort:/{print \$2}" "$AG/foureyes-implementer-frontier.md" | grep -qx medium'
 # Two implementer files exist ONLY because effort cannot vary per dispatch. If
 # their bodies drift, the wave-safety rules differ by tier and nothing else notices.
 bodyof() { python3 -c "import sys;s=open(sys.argv[1]).read();print(s[s.index(chr(10)+chr(45)*3+chr(10),3)+5:],end='')" "$1"; }

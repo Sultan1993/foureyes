@@ -362,10 +362,10 @@ const CMD=[
  {id:'3',ph:'finish',t:'Report per stage',a:['coord'],
   d:'How often each review stage was acted on versus factually wrong, and what it cost. A stage whose acted-on rate stays low is one worth cutting — the point is to make that call on evidence rather than on feel.'}]}];
 const ROSTER=[
- ['foureyes-drafter','Claude subagent','fable','high · agent file','the spec file only'],
+ ['foureyes-drafter','Claude subagent','fable','medium · agent file','the spec file only'],
  ['foureyes-approach-arbiter','Claude subagent','opus','medium · agent file','read-only'],
  ['foureyes-implementer','Claude subagent','sonnet','medium · agent file','its assigned files only, no shell'],
- ['foureyes-implementer-frontier','Claude subagent','fable','high · agent file','its assigned files only, no shell'],
+ ['foureyes-implementer-frontier','Claude subagent','fable','medium · agent file','its assigned files only, no shell'],
  ['foureyes-task-reviewer','Claude subagent','sonnet','medium · agent file','read-only'],
  ['foureyes-scout','Claude subagent','sonnet','high · agent file','read-only'],
  ['foureyes-investigator','Claude subagent','fable','medium · agent file','read-only'],
@@ -373,10 +373,10 @@ const ROSTER=[
  ['foureyes-review-critic','both families','fable + astra','medium','read-only'],
  ['foureyes-refute-critic','both families','fable + astra','medium','read-only'],
  ['foureyes-dedupe-critic','both families','fable + astra','medium','read-only'],
- ['foureyes-approach-critic','Codex prompt body','gpt-6.2-sol','high · wrapper','read-only'],
+ ['foureyes-approach-critic','Codex prompt body','gpt-6.2-astra','medium · build runner','read-only'],
  ['foureyes-investigate-critic','Codex prompt body','gpt-6.2-astra','medium · inline on each call','read-only'],
- ['foureyes-spec-critic','Codex prompt body','gpt-6.2-sol','high · wrapper','read-only'],
- ['foureyes-code-critic','Codex prompt body','gpt-6.2-sol','high · wrapper','read-only']
+ ['foureyes-spec-critic','Codex prompt body','gpt-6.2-astra','medium · build runner','read-only'],
+ ['foureyes-code-critic','Codex prompt body','gpt-6.2-astra','medium · build runner','read-only']
 ];
 const cls=s=>{const a=s.a.map(x=>A[x].c);return a.includes('hu')?'hu':(a.includes('ox')&&a.includes('vd'))?'both':a[0];};
 document.getElementById('cards').innerHTML=CMD.map(c=>`

@@ -8,7 +8,7 @@ description: >
   below are its read role (A0); for Assignment A the runner adds Edit and Write,
   allowed for the spec file only.
 tools: Read, Grep, Glob, WebSearch, mcp__context7__resolve-library-id, mcp__context7__query-docs
-effort: high
+effort: medium
 model: fable
 ---
 
