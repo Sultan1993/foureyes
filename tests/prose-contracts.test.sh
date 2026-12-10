@@ -96,7 +96,10 @@ check "7a drafter pins model: fable" \
   'grep -q "^model: fable" "$AG/foureyes-drafter.md"'
 check "7b brainstorm dispatches the drafter for spec and plan" \
   '[ "$(grep -c "foureyes-drafter" "$BS")" -ge 2 ]'
-check "7c the drafter has no write tools" \
+# Frontmatter tools are what the READ role gets (Assignment A0, through
+# claudeArgs). For Assignment A the runner's writerArgs adds Edit and Write for
+# the spec file alone; a write tool here would hand A0 the whole worktree.
+check "7c the drafter's frontmatter carries no write tool" \
   '! grep "^tools:" "$AG/foureyes-drafter.md" | grep -qE "\bWrite\b|\bEdit\b"'
 
 echo "--- implementers cannot commit, and cannot roam ---"
@@ -131,6 +134,12 @@ check "12b approach proposer may too" \
   'grep -q "Do not build this" "$AG/foureyes-approach-critic.md"'
 check "12c brainstorm handles it surviving alone" \
   'grep -q "ONLY survivor\|ONLY entry" "$BS"'
+# Both proposers' entries are pooled into one list; a field one template lacks
+# says who wrote the entry.
+check "12d both approach proposers emit the same template" \
+  '[ -n "$(tpl "$AG/foureyes-drafter.md")" ] && [ "$(tpl "$AG/foureyes-drafter.md")" = "$(tpl "$AG/foureyes-approach-critic.md")" ]'
+check "12e both templates are well-formed" \
+  '[ "$(wf "$AG/foureyes-drafter.md")" = ok ] && [ "$(wf "$AG/foureyes-approach-critic.md")" = ok ]'
 
 echo "--- every doc/code seam records what became of its findings ---"
 # The ledger is the only instrument that can retire a seam. A seam that stops
@@ -252,8 +261,11 @@ check "18b drafter never retries a slow network call" \
   'grep -qi "Never retry a network call that was slow" "$DR"'
 check "18c drafter must return a partial rather than nothing" \
   'grep -q "RETURN SOMETHING" "$DR" && grep -q "## Unresolved" "$DR"'
-check "18d drafter self-reports its tool counts" \
-  'grep -q "DRAFTER-STATS:" "$DR"'
+# Under the runner a call has a time limit and its transcript is saved, so the
+# self-reported DRAFTER-STATS line is gone; what the drafter must know instead is
+# that a killed call keeps nothing it had not yet written to the spec file.
+check "18d drafter knows the runner kills a call that runs too long" \
+  'has "$DR" "kills the call that passes it" && ! grep -q "DRAFTER-STATS" "$DR"'
 check "18e brainstorm strips the stats line before writing" \
   'grep -q "DRAFTER-STATS" "$BS"'
 # A plugin others install must not ship one deployment's numbers as if they were
@@ -330,7 +342,7 @@ echo "--- effort is actually applied, not merely tabulated ---"
 # of turns, inherited from the session — including Sonnet implementers, where
 # high effort buys Opus-class cost at lower fidelity. Frontmatter is the only
 # mechanism that works (Anthropic's own claude-security plugin pins it too).
-for a in drafter implementer implementer-frontier task-reviewer review-critic refute-critic; do
+for a in drafter implementer implementer-frontier task-reviewer approach-arbiter review-critic refute-critic; do
   check "27a $a pins effort in frontmatter" \
     'awk "/^---/{n++} n==1 && /^effort:/{print}" "$AG/foureyes-'"$a"'.md" | grep -q .'
 done
@@ -349,6 +361,9 @@ check "27i implementers are bounded inside a file, not just across files" \
   'grep -qi "Surgical changes" "$AG/foureyes-implementer.md" && has "$AG/foureyes-implementer.md" "every changed line traces directly to the task"'
 check "27d the two implementer bodies are byte-identical" \
   '[ "$(bodyof "$AG/foureyes-implementer.md")" = "$(bodyof "$AG/foureyes-implementer-frontier.md")" ]'
+# Two empty strings are equal too: a bodyof that stops working must not pass 27d.
+check "27d2 and the compared body is the real one" \
+  'bodyof "$AG/foureyes-implementer-frontier.md" | grep -q "^# foureyes implementer$"'
 # A JSON routing file cannot override frontmatter-pinned effort, so honouring one
 # could change the model but not the effort — a combination nobody chose. The
 # mechanism is gone; this stops it coming back, and stops such a file shipping.
@@ -480,10 +495,53 @@ check "33l wait loops with timeout 600000 until the status is not 75" \
   'grep -q "\"\$RUNNER\" wait \"\$RUN\"" "$RV" && has "$RV" "timeout: 600000" && has "$RV" "exit status is 75"'
 
 echo "--- read-only agents stay read-only ---"
-for a in approach-critic investigate-critic spec-critic code-critic task-reviewer review-critic refute-critic dedupe-critic scout investigator investigator-deep; do
+for a in approach-critic approach-arbiter investigate-critic spec-critic code-critic task-reviewer review-critic refute-critic dedupe-critic scout investigator investigator-deep; do
   check "9 $a has no Write/Edit tool" \
     '! grep "^tools:" "$AG/foureyes-'"$a"'.md" | grep -qE "\bWrite\b|\bEdit\b"'
 done
+
+echo "--- agents called by the build runner answer in JSON, and only write files ---"
+# build-run.mjs validates each answer and retries one it cannot parse, so the
+# shape an agent is told to emit is a contract with the validators in
+# build-plan.mjs and build-exec.mjs, not wording.
+for a in implementer implementer-frontier task-reviewer approach-arbiter; do
+  check "34a $a has an Output heading with STRICT JSON ONLY" \
+    'grep -q "^## Output.*STRICT JSON ONLY" "$AG/foureyes-'"$a"'.md"'
+done
+fm() { awk -v k="$2" '/^---/{n++} n==1 && $1==k":"{sub(/^[^:]*: */,""); print}' "$1"; }
+AR="$AG/foureyes-approach-arbiter.md"
+check "34b the arbiter is pinned to Opus medium" \
+  '[ "$(fm "$AR" model)" = opus ] && [ "$(fm "$AR" effort)" = medium ]'
+check "34c the arbiter gets the brief and the pool, and may not add an approach" \
+  'grep -q "^- BRIEF" "$AR" && grep -q "^- POOL" "$AR" && grep -q "^## You may not add an approach" "$AR"'
+check "34d the arbiter emits the arbiter.json keys" \
+  '( for k in topic survivors recommended merges drops retainedUnknowns assumptions; do grep -q "^{.*\"$k\": " "$AR" || exit 1; done )'
+check "34e the drafter writes the spec itself, at SPEC_PATH, and revises in place" \
+  'grep -q "SPEC_PATH" "$DR" && has "$DR" "Write the full spec markdown to .SPEC_PATH" && has "$DR" "Edit in place"'
+check "34f the drafter answers with a status and one disposition per finding" \
+  'grep -q "^### Output.*STRICT JSON ONLY" "$DR" && grep -q "^{\"status\": \"WRITTEN\", .*\"dispositions\": \[{\"finding\": 1, " "$DR" && has "$DR" "one entry per numbered finding" && ( for d in fixed rejected intentional open; do grep -q "\`$d\`" "$DR" || exit 1; done )'
+check "34g the drafter lists removed and renamed files under deletes" \
+  'grep -q "\"deletes\": \[" "$DR" && has "$DR" "A rename is the old path in .deletes. plus the new path in .files."'
+# The record is what writerArgs is built from; an implementer told it has a tool
+# the runner does not offer plans around a shell it will never get.
+SMOKE="$ROOT/docs/foureyes/specs/2026-12-10-build-v2-smoke.md"
+WT="$(sed -n 's/^WRITER_TOOLS: //p' "$SMOKE")"
+for a in implementer implementer-frontier; do
+  check "34h $a lists exactly the smoke record's WRITER_TOOLS" \
+    '[ -n "$WT" ] && [ "$(fm "$AG/foureyes-'"$a"'.md" tools | tr -d " ")" = "$WT" ]'
+done
+IM="$AG/foureyes-implementer.md"
+check "34i implementers run no command and never delete" \
+  'has "$IM" "you run no command" && has "$IM" "NEVER delete a file" && ! grep "^tools:" "$IM" | grep -q "Bash"'
+check "34j implementers know a fix turn and answer with the implementer JSON" \
+  'grep -q "^## A fix turn" "$IM" && grep -q "^{\"status\": \"DONE\", \"summary\": .*\"concerns\": \[\], \"needs\": " "$IM" && grep -q "\"dispositions\"\|\`dispositions\`" "$IM"'
+TR="$AG/foureyes-task-reviewer.md"
+check "34k the reviewer answers with one ac entry per criterion" \
+  'grep -q "^{\"spec\": \"pass\", \"quality\": \"approved\", \"findings\": .*\"ac\": \[{\"criterion\": .*\"proven\": true, \"evidence\": " "$TR" && has "$TR" "one entry per acceptance criterion"'
+check "34l the reviewer takes the Verify evidence as proof" \
+  'grep -q "^## The Verify evidence is the proof" "$TR" && has "$TR" "The implementer ran nothing"'
+check "34m gate mode maps captured output to each criterion, with no diff" \
+  'grep -q "^## Gate mode" "$TR" && has "$TR" "map the captured output to each criterion" && has "$TR" "with no diff" && grep -q "^- Answer .{\"ac\": \[...\]}. and nothing else" "$TR"'
 
 echo "--- every agent file is well-formed ---"
 for f in "$AG"/*.md; do
