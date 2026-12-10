@@ -45,21 +45,21 @@ reports, and every fix stays on the Claude side.
 
 ## What a run looks like
 
-One Claude session coordinates everything — it dispatches the workers, owns every
-commit, and decides what to do with each review. This README calls it *the
-coordinator*.
+One Claude session, *the coordinator*, starts the run, relays the one question to you
+and reports the result. In `build`, a script, the build runner, does everything
+else: it calls the models, runs each task's check, makes every commit and writes
+the report. Models read and write files; the runner owns the order of the stages
+and git.
 
 ```mermaid
 flowchart TD
-  subgraph BS ["/foureyes-brainstorm"]
+  subgraph BD ["/foureyes-build"]
     A([your brief]) --> B["Claude proposes approaches"]
     A --> C["Codex proposes approaches"]
     B --> D{{"you pick — once"}}
     C --> D
     D --> E["Claude writes the spec"]
     E --> F["Codex critiques it · max 2 rounds"]
-  end
-  subgraph BD ["/foureyes-build"]
     F --> I["waves of implementers, in parallel"]
     I --> J["each task reviewed on its own"]
     J --> K["Codex reviews the whole diff · max 2 rounds"]
@@ -82,42 +82,47 @@ Everything after that alternates: Claude writes, Codex reads, Claude revises.
 
 ## The commands
 
-Five, and each is independent. Write the spec today and build next week, or review a pull request
+Four, and each is independent. Write the spec today and build next week, or review a pull request
 without ever having used the others.
 
 | command | what it is for | stops for you | roughly |
 | --- | --- | --- | --- |
-| `/foureyes-brainstorm` | turn an idea into a spec you can execute | once | 15–30 min |
-| `/foureyes-build` | execute a spec, or take an idea to a finished branch | twice | 20–90 min |
+| `/foureyes-build` | take a brief or a spec to a reviewed branch | twice | 20–90 min |
 | `/foureyes-review` | two independent reviews of a diff, and where they disagree | only to post | 10–20 min |
 | `/foureyes-investigate` | find the cause of a bug, starting from almost nothing | never | 15–25 min |
 | `/foureyes-ledger` | report whether the second model is earning its cost | never | seconds |
 
-### /foureyes-brainstorm
-
-```
-/foureyes-brainstorm add offline support to the sync layer
-```
-
-Two models propose approaches without seeing each other. Their suggestions are
-pooled into one file untouched, then ranked and capped at three — nothing reaches
-the menu that neither model proposed. You pick once. The design spec, ending with
-its own task list, is then written and critiqued twice, and it **stops**.
-Building is a separate decision, and the spec is rendered as an HTML page you can
-actually read.
-
 ### /foureyes-build
 
+One command. It replaced `/foureyes-brainstorm`: `/foureyes-build <brief>` does what
+brainstorm did and carries on into the build, and `--spec-only` stops once the spec
+and its task list are committed. There is no redirect from the old name.
+
 ```
-/foureyes-build docs/foureyes/specs/2026-08-15-offline-sync.md
-/foureyes-build add offline support to the sync layer      # spec first
+/foureyes-build add offline support to the sync layer      # brief: spec first
+/foureyes-build docs/foureyes/specs/2026-08-15-offline-sync.md   # spec: straight to the build
+/foureyes-build --spec-only add offline support to the sync layer
 ```
+
+A spec path (a `.md` with its `.tasks.json` beside it) goes straight to execution,
+uncritiqued unless you pass `--spec-rounds`. Anything else is a brief. For a brief,
+two models propose approaches without seeing each other. Their suggestions are
+pooled into one file untouched, then ranked and capped at three — nothing reaches
+the menu that neither model proposed. You pick once. The design spec, ending with
+its own task list, is written and critiqued by Codex, and the spec is rendered as
+an HTML page you can actually read.
 
 Tasks whose file lists do not overlap run **concurrently** in one working tree.
 Straightforward tasks go to a smaller, cheaper model; ones needing design
-judgement go to a larger one. Each task is committed on its own and reviewed on
-its own — then Codex sees the whole change together, which is the first time
-anyone does. It works on a branch and never merges or pushes without asking.
+judgement go to a larger one. Each task is checked, committed on its own and
+reviewed on its own — then Codex sees the whole change together, which is the first
+time anyone does. It works on a branch and never merges or pushes without asking.
+
+Flags: `--skip-critics` (Codex never runs; nothing crosses model families and the
+run ends with exit 3), `--serial` (one task at a time), `--spec-only`,
+`--spec-rounds <1-5>` (default 2), `--code-rounds <1|2>`, `--barrier <cmd>`
+(a command run after every wave, with `--barrier-output <path>` for each file it
+generates that must be committed).
 
 ### /foureyes-review
 
@@ -158,6 +163,83 @@ often a diagnosis was right.
 You get a cause with the evidence that proves it, or an honest `NOT ESTABLISHED`
 plus everything now ruled out. It diagnoses only: it changes no code.
 
+## Running build without a person
+
+The skill is a thin coordinator over `skills/foureyes-build/lib/build-run.mjs`. A
+script or a bot, such as the PR implementer bot, can call the same file and get a
+finished branch or a clear failure, never a question. The runner is built like
+`review-run.mjs`; the bot has not adopted it yet.
+
+```
+node build-run.mjs run    --worktree <repo> --run-dir <dir> (--brief-file <file> | --spec <path>) [flags]
+node build-run.mjs resume --run-dir <dir> [--answer-file <file>]
+node build-run.mjs wait   --run-dir <dir> [--timeout <seconds>]
+```
+
+- `run` starts a run. `resume` carries on a failed, killed or paused run from its
+  commits. `wait` blocks until the run ends or the timeout passes, prints
+  `RUN: <status> exit=<n> report=<path|->` and exits with that number.
+- **The run dir** must not exist and must lie outside the worktree's working files
+  (the skill uses `<git dir>/foureyes-build/<id>`). A path inside them exits 2. The
+  runner writes nothing untracked into your tree.
+- **Flags** of `run`: `--brief-file` or `--spec`, `--ask approach`, `--spec-only`,
+  `--spec-rounds`, `--code-rounds`, `--skip-critics`, `--serial`, `--barrier`,
+  `--barrier-output`, `--deadline-min` (default 480), `--topic`, `--branch`,
+  `--commit-prefix`, `--trailer`. Without `--ask approach` the runner takes the
+  recommended approach, records it, and turns open unknowns into assumptions.
+- **Exit statuses:**
+
+  | exit | meaning |
+  | --- | --- |
+  | 0 | complete: the final pass is green on the head |
+  | 3 | complete, but a required Codex step did not run (unavailable, or `--skip-critics`) |
+  | 4 | partial: commits exist and something is open (a failed, skipped or open task, a failed gate, a finding left open, no green pass on the head) |
+  | 2 | failed: nothing to place; `run.json` has the `reason` |
+  | 5 | paused: the runner wrote `question.json` and waits for `resume --answer-file` (only with `--ask approach`) |
+  | 75 | `wait` only: still running, call it again |
+
+  Precedence is 2, 4, 3, 0.
+- **`report.json`** (next to `report.md` in the run dir) is what a caller reads:
+  `exit` and `status`; `branch`, `parentBranch`, `baseSha` and the head;
+  `verifiedSha`, the head that an all-green final pass ran on (the run is verified
+  only when it equals the head); `reviewedSha`, the head Codex last saw; `sol`, the
+  state of each Codex step (`proposal`, `spec`, `code`: `ran`, `skipped`,
+  `unavailable` or `not-required`); and `tasks`, each with its state and, per
+  acceptance criterion, its proof.
+- **Unattended defaults.** No question is asked: the recommended approach is taken;
+  a Claude frontier model that is unavailable is replaced by Opus, recorded; a
+  Codex step that is unavailable after three attempts degrades the run to exit 3; a
+  check that needs a login fails as a check and is listed open; the finish is "leave
+  the branch".
+
+### Trust model and limits
+
+Briefs and specs are the owner's own, in private repositories. The models are trusted
+to be honest and can still wander or be wrong, so the design guards against
+mistakes, not against a hostile brief.
+
+- **Verify commands run as written.** They execute your checkout's code, and
+  whatever `builder` or another wrapper runs while syncing, repository hooks such
+  as a `pre-push` hook included. A bot that accepts briefs from other people needs its
+  own sandbox around the runner.
+- **Runner-owned git runs no hooks** (`core.hooksPath=/dev/null`, literal
+  pathspecs), and every commit is limited to the files its task lists. Models never
+  run git.
+- **Dirty tree.** The runner refuses to start when a tracked file is modified or
+  anything is staged (exit 2, `dirty-tree`).
+- **Sibling edits inside a wave.** With more than one task in a wave, the check
+  that nothing else changed compares against the union of the wave's files. A
+  writer that edits a sibling's file is not told apart from it, and the edit is
+  committed under the sibling's task. The write rules make this unlikely and the
+  reviews see it in the diff; `--serial` makes the check exact per task.
+- **Stray detection** does not see git-ignored paths, or changes to files that were
+  already untracked when the run started. Neither can enter a commit.
+- **Remote builders.** A check forwarded to a remote builder runs on that copy, so
+  files it generates are not seen locally.
+- **Round budgets end reviews.** What is still open after Codex's last round is
+  listed in the report and does not change the exit status.
+- **The runner never pushes, merges or opens a pull request.**
+
 ## What it guarantees
 
 Each of these is checked by the test suite that ships with the plugin. Clone the
@@ -165,9 +247,9 @@ repo and run `bash tests/run.sh` — no model calls, a few seconds.
 
 - **Codex cannot write.** Every call runs in a read-only sandbox. There is no mode
   in which the reviewer edits your code.
-- **Only the coordinator commits.** Concurrent implementers share one working tree,
-  so none of them may touch git. Work is committed at the join, one commit per
-  task, scoped to that task's own files.
+- **Only the runner commits.** Concurrent implementers share one working tree, so
+  none of them may touch git. Work is committed at the join, one commit per task,
+  scoped to that task's own files, and a file outside the wave stops the run.
 - **Every critic loop ends.** A reviewer reading a document again always finds one
   more thing. Each stage is capped at two passes, after which the author revises
   once and the pipeline moves on. The cap, not agreement, is what ends it.
@@ -197,8 +279,8 @@ start on a dirty working tree.
   API account for Codex.
 - **`gh`** (GitHub CLI), signed in, only for `/foureyes-review <PR#>`.
 
-**What a run costs in Codex calls.** `brainstorm` makes up to three: one approach
-proposal, then up to two reviews of the spec; `build` adds up to two more. `review`
+**What a run costs in Codex calls.** `build` makes up to five: one approach
+proposal, up to two reviews of the spec and up to two of the diff. `review`
 makes one per model plus one per contested finding. Each is a fresh high-effort
 call, typically a few minutes.
 
@@ -284,7 +366,7 @@ exists so that call is made on evidence rather than on feel.
 ## The full walkthrough
 
 [**sultan1993.github.io/foureyes**](https://sultan1993.github.io/foureyes/) lays
-out all five commands, all thirty-eight steps, who executes each one and on which model —
+out all four commands, all thirty-three steps, who executes each one and on which model —
 with the shared skeleton shown as a grid so you can read across it. The page lives
 in this repo at `docs/index.html`; nothing is fetched from anywhere else, so it
 also works offline straight from a clone.
@@ -295,7 +377,7 @@ also works offline straight from a clone.
 bash tests/run.sh
 ```
 
-Six suites, no model calls, a few seconds. Most of this plugin is prose, and prose
+No model calls, a few seconds. Most of this plugin is prose, and prose
 regresses silently: an edit that sends a Codex-only reviewer to a Claude subagent
 breaks the entire premise while every other test stays green. The suite asserts
 the invariants the design rests on, never wording.

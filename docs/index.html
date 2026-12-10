@@ -177,17 +177,17 @@ footer{margin-top:5rem;padding-top:1.6rem;border-top:1px solid var(--line);font-
 
 <section>
   <span class="eyebrow">the commands</span>
-  <h2>Five things you can run.</h2>
-  <p class="lede">Each is independent. Plan today and build next week, or review a pull request without ever having used the others.</p>
+  <h2>Four things you can run.</h2>
+  <p class="lede">Each is independent. Draft a spec today and build it next week with <code>--spec-only</code>, or review a pull request without ever having used the others.</p>
   <div class="cards" id="cards"></div>
 </section>
 
 <section>
   <span class="eyebrow">the shape</span>
   <h2>One machine at four scales.</h2>
-  <p class="lede">Every command runs the same skeleton, so learning one teaches you the others. Read <em>across</em> a row to see it. The empty cells matter too: <span class="m">review</span> never drafts anything, <span class="m">investigate</span> never changes your code, and <span class="m">build</span> only explores options when you hand it an idea instead of a spec. Click any step for detail.</p>
+  <p class="lede">Every command runs the same skeleton, so learning one teaches you the others. Read <em>across</em> a row to see it. The empty cells matter too: <span class="m">review</span> never drafts anything, <span class="m">investigate</span> never changes your code, and <span class="m">build</span> only explores options when you hand it a brief instead of a spec. Click any step for detail.</p>
   <div class="gwrap"><table class="grid"><thead><tr>
-    <th class="ph">phase</th><th>brainstorm</th><th>build</th><th>review</th><th>investigate</th>
+    <th class="ph">phase</th><th>build</th><th>review</th><th>investigate</th>
   </tr></thead><tbody id="gridbody"></tbody></table></div>
   <div class="key">
     <span><i style="background:var(--ox)"></i>Claude</span>
@@ -210,12 +210,12 @@ footer{margin-top:5rem;padding-top:1.6rem;border-top:1px solid var(--line);font-
   <p class="lede">These are checked by the plugin's own test suite, which ships with it. Clone the repo and run <code>bash foureyes/tests/run.sh</code> to see the checks pass — no model calls, a few seconds.</p>
   <div class="gu">
     <div><h4>Codex can't write</h4><p>Every Codex call runs in a read-only sandbox. It can read your repository and run <code>git log</code>, and it cannot modify a single byte. There is no mode in which the reviewer edits your code.</p></div>
-    <div><h4>Only the coordinator commits</h4><p>When several implementers work at once they share one working tree, so none of them may touch git. Work is committed at the join, one commit per task, scoped to that task's own files.</p></div>
+    <div><h4>Only the runner commits</h4><p>When several implementers work at once they share one working tree, so none of them may touch git or run commands. The build runner checks that nothing outside the wave&rsquo;s files changed, then commits one task at a time, scoped to that task&rsquo;s own files, with repository hooks switched off for its own git calls.</p></div>
     <div><h4>Every critic loop ends</h4><p>A reviewer reading a document again always finds one more thing. Each review stage is capped at two passes, after which the author revises once and the pipeline moves on. The cap, not agreement, is what ends the loop.</p></div>
     <div><h4>Agreement is never proof</h4><p>Two models liking the same answer is a signal, not a verdict. Nothing is accepted because both agreed; in <span class="m">investigate</span>, a hypothesis is only settled by an observation that could have disproved it.</p></div>
     <div><h4>Findings are recorded with their outcome</h4><p>Every review finding is logged with what became of it — fixed, kept deliberately, or checked and found false — alongside what the round cost. You can see for yourself whether the second model is earning its time.</p></div>
     <div><h4>What the Claude side can do</h4><p>Codex being read-only is only half the picture. Claude <em>does</em> write files, run your build and tests, and create commits — on a branch it makes, never on your default branch, and never merging or pushing unless you say so. It refuses to start on a dirty working tree.</p></div>
-    <div><h4>No other plugin required</h4><p>foureyes depends on nothing but Claude Code and the Codex CLI. Install it into any repository and the four commands work on their own.</p></div>
+    <div><h4>No other plugin required</h4><p>foureyes depends on nothing but Claude Code and the Codex CLI. Install it into any repository and the commands work on their own.</p></div>
   </div>
 </section>
 
@@ -270,59 +270,40 @@ const A={
 };
 const PHASES=['set up','gather','explore','decide','act','review','finish'];
 const CMD=[
-{id:'brainstorm',name:'/foureyes-brainstorm',arg:'<what you want>',
- for:'Turn an idea into a spec you can execute.',
- how:'Two models propose approaches without seeing each other, you pick one, then the spec is written and reviewed twice before you ever look at code.',
- facts:['asks you once','~15–30 min','ends with a spec'],
- sub:'Explores directions first, then writes the design spec, ending in its own task list. It stops when the spec exists — building is a separate decision.',
- steps:[
- {id:'0',ph:'set up',t:'Check the environment',a:['coord'],
-  d:'Locates the Codex wrapper and confirms the model settings are the ones this command expects. A misconfiguration stops the run here rather than halfway through.'},
- {id:'1a',ph:'explore',t:'Both models propose approaches',a:['fable','sol'],par:1,
-  d:'Claude and Codex each receive your description word for word, at the same moment, and neither sees the other’s answer. This runs even when you already named an approach — the proposals double as a check that it can be built here at all.'},
- {id:'1b',ph:'decide',t:'Proposals are pooled and ranked',a:['coord'],
-  d:'Every suggestion from both models goes into one file untouched, then duplicates merge and the strongest three survive. Nothing can be added that neither model proposed.'},
- {id:'1c',ph:'decide',t:'You choose',a:['you'],
-  d:'A single prompt with up to four questions, the recommendation first, priced in what you will actually feel — new dependencies, files touched, what gets harder later. Skipped entirely when only one approach survives.'},
- {id:'2',ph:'act',t:'Claude writes the design spec',a:['fable'],
-  d:'The author has no file-writing tools at all; it returns the document and the coordinator saves it. Separating those two roles keeps one model from quietly rewriting its own brief.'},
- {id:'3',ph:'review',t:'Codex reviews the spec',a:['sol'],
-  d:'Up to two passes, each a fresh reading with no memory of the last. Claims are checked against the document before anyone spends a revision on them, and Claude — not Codex — always writes the final version.'},
- {id:'4',ph:'finish',t:'The spec is rendered as a page',a:['det'],
-  d:'Every task in execution order, grouped into the waves it will actually run in, so you can read the spec instead of the markdown.'},
- {id:'5',ph:'finish',t:'Stop',a:['coord'],
-  d:'Prints the paths, names the chosen approach, and lists any assumptions the spec is carrying — those were decided for you. It asks nothing here; running the spec is your call.'}]},
-
-{id:'build',name:'/foureyes-build',arg:'<spec or idea>',
- for:'Execute a spec, or take an idea all the way to a finished branch.',
- how:'Independent tasks run concurrently, each reviewed on its own, then Codex reviews everything together before you decide where the branch goes.',
- facts:['asks you twice','~20–90 min','ends with commits'],
- sub:'Hand it a spec and it executes. Hand it an idea and it brainstorms first, then executes. Either way it works on a branch and never merges without asking.',
+{id:'build',name:'/foureyes-build',arg:'&lt;brief or spec&gt;',
+ for:'Take a brief or a spec to a reviewed branch. It replaces the old brainstorm command: /foureyes-build &lt;brief&gt; does what brainstorm did and keeps going, and --spec-only stops once the spec exists.',
+ how:'One script, the build runner, runs every stage. Both models propose approaches, Claude writes the spec and Codex reviews it, tasks run in waves, each is reviewed on its own, then Codex reviews everything together.',
+ facts:['asks you once','~20–90 min','ends with commits'],
+ sub:'Hand it a spec and it executes. Hand it a brief and it proposes, drafts and reviews a spec first, then executes. Either way it works on a branch and never merges without asking. Run without a person (a bot, a script) it asks nothing: it takes the recommended approach, records it, and goes on.',
  steps:[
  {id:'0',ph:'set up',t:'Work out what you gave it',a:['coord'],
-  d:'A spec file with its task list beside it is a spec; anything else is an idea to brainstorm first. The decision comes from the files, never from how you phrased the request.'},
- {id:'0.5',ph:'gather',t:'Check the spec, and offer a review',a:['det','you'],
-  d:'Impossible task orderings stop the run. If the spec has never been reviewed by Codex, it offers to do that first — and asks rather than deciding for you, because an unreviewed spec is a reasonable thing to hand over deliberately.'},
- {id:'B',ph:'explore',t:'No spec? Brainstorm first',a:['coord'],
-  d:'Runs the whole brainstorm sequence and continues straight into execution. Only when you gave it an idea rather than a spec.'},
- {id:'E0',ph:'act',t:'Prepare the workspace',a:['coord'],
-  d:'Requires a clean tree, because otherwise your uncommitted edits would be committed under someone else’s task. Never works directly on your default branch.'},
- {id:'E1',ph:'act',t:'Create the task list',a:['coord'],
-  d:'One task per spec entry with dependencies wired. Tasks already finished in an earlier run are skipped rather than repeated.'},
- {id:'E2',ph:'act',t:'Run a wave of tasks at once',a:['impl'],par:1,
-  d:'Tasks whose file lists do not overlap run concurrently. Straightforward tasks go to a smaller, cheaper model; ones needing design judgement go to a larger one, so you are not paying premium rates to rename a variable.'},
- {id:'E3',ph:'act',t:'Collect the results',a:['coord'],
-  d:'The whole wave finishes before anything is judged. A task that got stuck is re-run with more context, escalated to a stronger model, or split — never simply retried unchanged.'},
- {id:'E4',ph:'act',t:'Commit each task separately',a:['coord'],
-  d:'One commit per task, containing only that task’s files, so history stays readable and reviewable task by task. The workers never touch git themselves — only the session coordinating them commits.'},
- {id:'E5',ph:'review',t:'Review each task',a:['sub'],par:1,
-  d:'Two verdicts per task — does it match the spec, and is the code good — and both must pass. Failures go back once or twice, then the problem is surfaced rather than ground at.'},
- {id:'E6',ph:'act',t:'Build and test the whole thing',a:['coord'],
-  d:'After every wave: code generation, a full build, the complete test suite. Failures return to the task that caused them, and a repaired task is reviewed again.'},
- {id:'S3',ph:'review',t:'Codex reviews the whole change',a:['sol'],
-  d:'The first time anyone sees all the work together: spec conformance, integration between tasks, security, whether the tests actually test anything. Any fix made at this stage re-runs the suite, so the result you are shown reflects the final state of the code rather than an earlier one.'},
+  d:'A spec file with its task list beside it is a spec; anything else is a brief, taken verbatim. The decision comes from the files, never from how you phrased the request. The coordinator asks nothing about the brief.'},
+ {id:'1',ph:'set up',t:'Start the runner',a:['coord','det'],
+  d:'The coordinator starts build-run in the background and waits for it. The runner needs a clean tree, works on a branch it creates (never your default branch), and keeps its own files inside the git directory, so nothing of a run is ever an untracked file in your tree.'},
+ {id:'2',ph:'explore',t:'Both models propose approaches',a:['fable','sol'],par:1,
+  d:'Claude and Codex each receive your brief word for word, at the same moment, and neither sees the other’s answer. If Codex is unavailable after three attempts the run goes on with Claude alone and says so.'},
+ {id:'3',ph:'decide',t:'Proposals are pooled and ranked',a:['det','sub'],
+  d:'Every suggestion from both models goes into one file untouched. An arbiter ranks the pool with the source stripped, and a script rejects any pick that is not in the pool. Nothing can be added that neither model proposed.'},
+ {id:'4',ph:'decide',t:'You choose, or the default is taken',a:['you'],
+  d:'With the coordinator, one prompt with the options and any open unknowns, the recommendation first. Without a person the recommendation is taken and recorded, and unknowns become assumptions. No approach survived, or only “do not build this”: the run stops with the evidence.'},
+ {id:'5',ph:'act',t:'Claude writes the design spec',a:['fable'],
+  d:'The author may write exactly one file, the spec. The script checks the result (headings, a task list, no placeholders, a task list that parses) and sends one repair turn back if it fails. The spec and the approaches file are committed.'},
+ {id:'6',ph:'review',t:'Codex reviews the spec',a:['sol'],
+  d:'Up to two passes (--spec-rounds), each a fresh reading with no memory of the last. Claude revises, and each round ends with one commit holding the revision and the round’s findings log. A spec you hand in is executed as written unless you pass --spec-rounds.'},
+ {id:'7',ph:'finish',t:'The task list and the plan page',a:['det'],
+  d:'The task list is derived from the final spec and committed. The plan page, every task in the waves it will run in, is written into the run directory. With --spec-only the run ends here: nothing executed, nothing verified.'},
+ {id:'8',ph:'act',t:'Run a wave of tasks at once',a:['impl'],par:1,
+  d:'Tasks whose file lists do not overlap run concurrently, at most four at a time (--serial runs one). Straightforward tasks go to a smaller, cheaper model; ones needing design judgement go to a larger one. Implementers have no shell and may touch only their own files.'},
+ {id:'9',ph:'act',t:'Check, then commit each task',a:['det'],
+  d:'The script checks that nothing outside the wave’s files changed, runs each task’s Verify command, and gives a failing task up to two fix turns. One commit per task, containing only that task’s files. A task that cannot be fixed is rolled back and listed as failed.'},
+ {id:'10',ph:'review',t:'Review each task',a:['sub'],par:1,
+  d:'Two verdicts per task, does it match the spec and is the code good, and both must pass. Findings go back for up to two fixes; what remains is listed as open, with the commits kept.'},
+ {id:'11',ph:'review',t:'Codex reviews the whole change',a:['sol'],
+  d:'The first time anyone sees all the work together. Each Critical or Important finding is fact-checked first; a finding with a fact against it is rejected, the rest are fixed and re-checked. Up to two rounds (--code-rounds).'},
+ {id:'12',ph:'act',t:'The final pass',a:['det'],
+  d:'Every Verify command, every gate and any --barrier command runs once more on the final head. The run counts as verified only when one pass is all green on exactly that commit.'},
  {id:'F',ph:'finish',t:'You decide where it goes',a:['you'],
-  d:'Reports what landed with the exact command that verified it and its real output, then offers to open a pull request, merge, or leave the branch alone. It never merges or pushes on its own.'}]},
+  d:'The report names each criterion with its proof, what is still open, and which Codex steps ran. Then the coordinator offers to open a pull request, merge, or leave the branch alone. The runner never pushes, merges or opens a pull request, and neither does the coordinator unasked.'}]},
 
 {id:'review',name:'/foureyes-review',arg:'[pull request]',
  for:'Get two independent reviews of a change, and see where they disagree.',
@@ -381,9 +362,10 @@ const CMD=[
  {id:'3',ph:'finish',t:'Report per stage',a:['coord'],
   d:'How often each review stage was acted on versus factually wrong, and what it cost. A stage whose acted-on rate stays low is one worth cutting — the point is to make that call on evidence rather than on feel.'}]}];
 const ROSTER=[
- ['foureyes-drafter','Claude subagent','fable','high · agent file','nothing — no write tools'],
- ['foureyes-implementer','Claude subagent','sonnet','medium · agent file','its assigned files only'],
- ['foureyes-implementer-frontier','Claude subagent','fable','high · agent file','its assigned files only'],
+ ['foureyes-drafter','Claude subagent','fable','high · agent file','the spec file only'],
+ ['foureyes-approach-arbiter','Claude subagent','opus','medium · agent file','read-only'],
+ ['foureyes-implementer','Claude subagent','sonnet','medium · agent file','its assigned files only, no shell'],
+ ['foureyes-implementer-frontier','Claude subagent','fable','high · agent file','its assigned files only, no shell'],
  ['foureyes-task-reviewer','Claude subagent','sonnet','medium · agent file','read-only'],
  ['foureyes-scout','Claude subagent','sonnet','high · agent file','read-only'],
  ['foureyes-investigator','Claude subagent','fable','medium · agent file','read-only'],

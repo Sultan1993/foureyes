@@ -618,6 +618,19 @@ for f in "--skip-critics" "--serial" "--spec-only" "--spec-rounds <1-5>" "--code
     'grep -q -- "^  - \`'"$f"'\` — " "$BD"'
 done
 
+echo "--- the README and the docs page describe one command and the runner ---"
+RM="$ROOT/README.md"; DX="$ROOT/docs/index.html"
+check "15a neither README nor docs page names the deleted brainstorm skill" \
+  '! grep -q "skills/foureyes-brainstorm" "$RM" "$DX"'
+check "15b README names /foureyes-build <brief> and --spec-only as the replacement for brainstorm" \
+  'has "$RM" "replaced .*/foureyes-brainstorm" && has "$RM" "/foureyes-build <brief>" && grep -q -- "--spec-only" "$RM"'
+check "15c the docs page has no brainstorm command of its own" \
+  '! grep -q "id:.brainstorm." "$DX" && grep -q -- "--spec-only" "$DX"'
+check "15d README documents the three runner subcommands, the run dir and report.json" \
+  'grep -q "build-run.mjs run " "$RM" && grep -q "build-run.mjs resume " "$RM" && grep -q "build-run.mjs wait " "$RM" && has "$RM" "run dir must not exist" && grep -q "report.json" "$RM"'
+check "15e README states the trust model and the documented limits" \
+  'has "$RM" "Verify commands run as written" && has "$RM" "runs no hooks" && has "$RM" "Sibling edits inside a wave" && has "$RM" "--serial. makes the check exact" && has "$RM" "refuses to start when a tracked file is modified" && has "$RM" "never pushes, merges or opens a pull request"'
+
 echo "--- pressure scenarios inject a file that exists ---"
 # run.sh reports a missing SKILL as BROKEN, but only when someone runs it.
 for s in "$HERE"/pressure/scenarios/*.txt; do
