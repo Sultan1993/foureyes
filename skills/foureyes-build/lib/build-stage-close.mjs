@@ -9,7 +9,7 @@ import { parseTasks, normalizePath } from './plan-viz.mjs';
 import { FIX_ROUNDS, TIER, schedule, composeBrief, strayPaths, stepsDone, okFix, okGate, surfacePaths, renderReport, exitOf } from './build-exec.mjs';
 import { BuildError, EXIT } from './build-core.mjs';
 import { critiqueBlock, parseVerdict, upsertBlock } from './build-plan.mjs';
-import { repair, verifyAll } from './build-stage-exec.mjs';
+import { repair, verifyAll, collide } from './build-stage-exec.mjs';
 
 const PASSES = 3;
 const REVIEWER = { agent: 'foureyes-task-reviewer', model: 'sonnet' };
@@ -141,6 +141,7 @@ async function codeSeam(ctx, env) {
   if (ctx.opts.skipCritics) { state.sol.code = 'skipped'; ctx.save(); return true; }
   const max = ctx.opts.codeRounds ?? 2;
   const critique = critiqueOf(state.specPath);
+  collide(ctx, [critique]);
   const files = taskFiles(ctx, env);
   for (let k = 1; k <= max; k += 1) {
     const jf = join(runDir, `seam-code-r${k}.json`);
@@ -164,6 +165,8 @@ async function codeSeam(ctx, env) {
     state.codeRoundsSeen = k;
     state.reviewedSha = rec.head;
     ctx.save();
+    // a `fixed` saved without its commit, and the fix gone from the tree (the execution phase restored it): redo the fix
+    if (rec.dispositions?.some((d) => d.disposition === 'fixed') && !changedAmong(ctx, files).length) { delete rec.dispositions; writeFileSync(jf, JSON.stringify(rec, null, 2)); }
     if (!rec.dispositions) {
       discard(ctx, files); // what a killed fix left
       const heavies = rec.findings.filter(heavy);
@@ -266,8 +269,9 @@ async function finalPass(ctx, env) {
   ctx.save();
   if (!state.verifiedSha) syncMirror(ctx, env); // states a failed repair or re-review changed; nothing is certified on this HEAD anyway
   for (const [command, owners] of commandsOf(ctx, env)) {
-    const o = owners.find((x) => x.deferred && !['completed', 'open', 'failed'].includes(stateOf(ctx, x.t)));
-    if (o && last.get(command)?.code === 0) await reviewGate(ctx, env, o.t, last.get(command));
+    for (const o of owners.filter((x) => x.deferred && !['completed', 'open', 'failed'].includes(stateOf(ctx, x.t)))) {
+      if (last.get(command)?.code === 0) await reviewGate(ctx, env, o.t, last.get(command));
+    }
   }
   return true;
 }

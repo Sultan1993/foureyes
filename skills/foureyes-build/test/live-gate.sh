@@ -26,7 +26,12 @@ cleanup() {
   [ -z "$CAN" ] || rm -rf "$CAN"
 }
 trap cleanup EXIT
-finish() { echo "LIVE-GATE $HOST: $1"; case "$1" in PASS) exit 0 ;; NOT-RUN*) exit 77 ;; *) exit 1 ;; esac; }
+finish() {
+  echo "LIVE-GATE $HOST: $1"
+  # On a FAIL, show why before cleanup removes the run: the report's task, verification and open sections.
+  case "$1" in FAIL*) [ -n "${RUN:-}" ] && [ -f "$RUN/report.md" ] && sed -n '/^## Tasks/,/^## Sol/p' "$RUN/report.md" | head -80 | sed 's/^/REPORT /' ;; esac
+  case "$1" in PASS) exit 0 ;; NOT-RUN*) exit 77 ;; *) exit 1 ;; esac
+}
 
 if [ "$HOST" = m2 ]; then
   [ -f "$HOME/agent-pr-reviewer/.claude-token" ] && CLAUDE_CODE_OAUTH_TOKEN=$(head -n 1 "$HOME/agent-pr-reviewer/.claude-token") && export CLAUDE_CODE_OAUTH_TOKEN

@@ -342,6 +342,14 @@ test('cost: the same message id in two files gives one answer in either order', 
   }
 });
 
+test('cost: the last record wins even when it lowers output and corrects cache usage', async () => {
+  const early = asst('m1', 'opus', '2026-12-10T10:00:00Z', us(1, 50, 9, 9)), late = asst('m1', 'opus', '2026-12-10T10:00:05Z', us(2, 40, 3, 4));
+  for (const [a, b] of [[early, late], [late, early]]) {
+    const c = await summariseCost(costDir({ 'a.jsonl': [a], 'b.jsonl': [b] }));
+    assert.deepEqual(c.models.opus, { input: 2, output: 40, cacheRead: 3, cacheWrite: 4, messages: 1 });
+  }
+});
+
 test('cost: a flag with no value exits 2 instead of swallowing the next flag', () => {
   const r = spawnSync('node', [new URL('./pipeline-stats.mjs', import.meta.url).pathname, '--cost', '--project', '/tmp', '--session', '--json'], { encoding: 'utf8' });
   assert.equal(r.status, 2);

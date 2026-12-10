@@ -111,23 +111,27 @@ export function renderDecisions(pool, arbiter, meta) {
 // ---------- pause protocol ----------
 
 // null when nothing needs asking: under 2 survivors and no retained unknown.
+// Options are the survivors that exist in the pool, recommended first; unknowns are the distinct
+// non-blank ones, at most 3 beside an approach menu and 4 without (the arbiter's own limit).
 export function buildQuestion(pool, arbiter) {
-  const many = arbiter.survivors.length >= 2;
-  if (!many && !arbiter.retainedUnknowns.length) return null;
-  const options = [arbiter.recommended, ...arbiter.survivors.filter((n) => n !== arbiter.recommended)].map((n) => {
-    const e = pool.entries.find((p) => p.n === n);
-    return { n, title: e.title, what: e.what, cost: e.cost, givesUp: e.givesUp, recommended: n === arbiter.recommended };
-  });
+  const options = [arbiter.recommended, ...arbiter.survivors.filter((n) => n !== arbiter.recommended)]
+    .filter((n, i, all) => all.indexOf(n) === i)
+    .map((n) => pool.entries.find((p) => p.n === n))
+    .filter(Boolean)
+    .map((e) => ({ n: e.n, title: e.title, what: e.what, cost: e.cost, givesUp: e.givesUp, recommended: e.n === arbiter.recommended }));
+  const many = options.length >= 2;
+  const texts = [...new Set(arbiter.retainedUnknowns.map((u) => u.trim()).filter(Boolean))].slice(0, many ? 3 : 4);
+  if (!many && !texts.length) return null;
   return {
     version: 1,
     approach: many ? { options } : null,
-    unknowns: arbiter.retainedUnknowns.map((text, i) => ({ id: `u${i + 1}`, text })),
+    unknowns: texts.map((text, i) => ({ id: `u${i + 1}`, text })),
   };
 }
 
 export function okAnswer(x, question) {
   if (!x || typeof x !== 'object') return false;
-  if (question.approach && !question.approach.options.some((o) => o.n === x.approach)) return false;
+  if (question.approach ? !question.approach.options.some((o) => o.n === x.approach) : x.approach != null) return false;
   if (x.unknowns == null) return true;
   return Array.isArray(x.unknowns) && x.unknowns.every((u) =>
     u && question.unknowns.some((q) => q.id === u.id) && typeof u.answer === 'string' && u.answer.trim());
@@ -135,13 +139,14 @@ export function okAnswer(x, question) {
 
 // answer null = unattended: the recommendation, every retained unknown becomes an assumption.
 export function applyAnswer(pool, arbiter, question, answer) {
+  if (answer && !okAnswer(answer, question)) throw new Error('answer does not fit the question');
   const answered = (answer?.unknowns ?? []).map((u) => ({ q: question.unknowns.find((q) => q.id === u.id).text, a: u.answer }));
   const done = new Set(answered.map((a) => a.q));
   return {
     chosen: answer?.approach ?? arbiter.recommended,
     by: answer ? 'user' : 'unattended default',
     answered,
-    assumptions: [...arbiter.assumptions, ...arbiter.retainedUnknowns.filter((u) => !done.has(u))],
+    assumptions: [...arbiter.assumptions, ...arbiter.retainedUnknowns.filter((u) => !done.has(u.trim()))],
   };
 }
 

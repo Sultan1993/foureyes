@@ -172,10 +172,11 @@ export async function summariseCost(project, { session, from, to } = {}) {
       for (const b of Array.isArray(m?.content) ? m.content : [])
         if (b.type === 'tool_use' && typeof b.input?.command === 'string' && b.input.command.includes('codex-critic.sh')) codex.add(b.id ?? `${rel}:${codex.size}`);
       if (!m?.usage) continue;
-      // Streamed copies of one message grow; the largest output is the last. Order-independent across files.
-      const key = m.id ?? `anon-${anon++}`, prev = msgs.get(key);
-      if (!prev || (m.usage.output_tokens || 0) > (prev.u.output_tokens || 0) || ((m.usage.output_tokens || 0) === (prev.u.output_tokens || 0) && t >= prev.t))
-        msgs.set(key, { model: m.model || '(unknown)', u: m.usage, t });
+      // The last record of a message wins (latest timestamp; same instant: the larger output). Order-independent across files.
+      const key = m.id ?? `anon-${anon++}`, prev = msgs.get(key), at = Number.isNaN(t) ? -Infinity : t;
+      const out = m.usage.output_tokens || 0;
+      if (!prev || at > prev.t || (at === prev.t && out >= (prev.u.output_tokens || 0)))
+        msgs.set(key, { model: m.model || '(unknown)', u: m.usage, t: at });
       sessions.add(sid);
     }
   }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as m from './build-exec.mjs';
 
 test('build-exec exports its contract names', () => {
-  for (const n of ["FIX_ROUNDS", "REVIEW_ROUNDS", "TIER", "resolveModel", "schedule", "composeBrief", "strayPaths", "stepsDone", "okImplementer", "okReview", "okGate", "okFix", "surfacePaths", "renderReport", "exitOf"]) assert.ok(n in m, n);
+  for (const n of ["FIX_ROUNDS", "REVIEW_ROUNDS", "TIER", "resolveModel", "schedule", "composeBrief", "strayPaths", "stepsDone", "okImplementer", "okReview", "reviewPassed", "okGate", "okFix", "surfacePaths", "renderReport", "exitOf"]) assert.ok(n in m, n);
 });
 
 const fence = o => '```json:metadata\n' + JSON.stringify(o) + '\n```';
@@ -71,6 +71,15 @@ test('validators accept contract shapes and reject bad ones', () => {
   assert.ok(m.okReview(rev));
   assert.ok(!m.okReview({ ...rev, ac: undefined }));
   assert.ok(!m.okReview({ ...rev, quality: 'meh' }));
+  assert.ok(m.okReview(rev, ['c1']));
+  assert.ok(!m.okReview({ ...rev, ac: [] }, ['c1']));
+  assert.ok(!m.okReview(rev, ['c1', 'c2']));
+  assert.ok(!m.okReview({ ...rev, ac: [...ac, ac[0]] }, ['c1']));
+  assert.ok(m.reviewPassed(rev, ['c1']));
+  assert.ok(!m.reviewPassed({ ...rev, ac: [] }, ['c1']), 'ac: [] is not a pass');
+  assert.ok(!m.reviewPassed({ ...rev, ac: [{ ...ac[0], proven: false }] }, ['c1']), 'unproven criterion');
+  assert.ok(!m.reviewPassed({ ...rev, ac: [{ ...ac[0], criterion: 'other' }] }, ['c1']), 'inexact string');
+  assert.ok(!m.reviewPassed({ ...rev, spec: 'fail' }, ['c1']));
   assert.ok(m.okGate({ ac }, ['c1']));
   assert.ok(!m.okGate({ ac }, ['c1', 'c2']));
   assert.ok(!m.okGate({}, ['c1']));

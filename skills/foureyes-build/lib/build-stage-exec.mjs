@@ -7,7 +7,7 @@ import { join, relative, resolve } from 'node:path';
 import { PARALLEL } from '../../foureyes-review/lib/review-run.mjs';
 import { parseTasks, normalizePath } from './plan-viz.mjs';
 import {
-  FIX_ROUNDS, REVIEW_ROUNDS, TIER, resolveModel, schedule, composeBrief, strayPaths, stepsDone, okImplementer, okReview, okGate,
+  FIX_ROUNDS, REVIEW_ROUNDS, TIER, resolveModel, schedule, composeBrief, strayPaths, stepsDone, okImplementer, okReview, reviewPassed, okGate,
 } from './build-exec.mjs';
 import { BuildError, EXIT } from './build-core.mjs';
 
@@ -85,17 +85,30 @@ function halt(ctx, allowed) {
   throw new BuildError(/branch changed|HEAD moved/.test(why) ? 'branch-changed' : 'stray-path', why, state.headSha === state.baseSha ? EXIT.failed : EXIT.partial);
 }
 
+// A path (or a directory) the run would commit that was untracked when the run started: stop before anything is written.
+export function collide(ctx, paths) {
+  const hit = ctx.state.untracked.find((u) => paths.some((p) => u === p || u.startsWith(`${p}/`)));
+  if (hit) throw new BuildError('stray-path', `path-collision: ${hit} was untracked when the run started and the runner would commit it`, ctx.state.headSha === ctx.state.baseSha ? EXIT.failed : EXIT.partial);
+}
+
 function applyDeletes(ctx, recs) {
   for (const r of recs) if (!r.dead) for (const p of r.t.deletes) rmSync(join(ctx.worktree, p), { force: true });
 }
 
 // ---- checks ----
 // One command under the verify lock: ok only on exit 0 with the tree left as it was. What a dirtying check
-// changed outside `allowed` and --barrier-output is put back, so the check fails and the run goes on.
-async function runCheck(ctx, command, outFile, allowed) {
+// changed outside `allowed` and --barrier-output is put back, so the check fails and the run goes on. Files of
+// `allowed` that are not `own` (a sibling's work in progress) are put back to their content from before the check.
+async function runCheck(ctx, command, outFile, allowed, own = allowed) {
+  const read = (p) => (existsSync(join(ctx.worktree, p)) ? readFileSync(join(ctx.worktree, p)) : null);
+  const before = new Map(allowed.filter((p) => !own.includes(p)).map((p) => [p, read(p)]));
   const r = await ctx.verify(command, outFile, outputs(ctx));
   if (r.dirtied) {
     const out = outputs(ctx);
+    for (const [p, buf] of before) {
+      const now = read(p);
+      if ((now === null) !== (buf === null) || (buf && !buf.equals(now))) { if (buf === null) rmSync(join(ctx.worktree, p), { force: true }); else writeFileSync(join(ctx.worktree, p), buf); }
+    }
     restore(ctx, strayPaths(ctx.git(['status', '--porcelain', '-uall']).out, ctx.state.untracked, allowed).filter((p) => !out.some((o) => under(normalizePath(p), o))));
   }
   const why = [r.code !== 0 && `exit ${r.code}`, r.dirtied && 'dirtied-tree'].filter(Boolean).join(', ') || null;
@@ -167,7 +180,7 @@ async function settle(ctx, recs, allowed) {
     while (todo.length) {
       for (const r of todo) {
         if (ctx.stopping()) return false;
-        r.ev = await runCheck(ctx, r.t.verify, `task-${r.t.n}.verify.txt`, allowed);
+        r.ev = await runCheck(ctx, r.t.verify, `task-${r.t.n}.verify.txt`, allowed, r.t.files);
       }
       if (ctx.stopping()) return false;
       const failed = todo.filter((r) => !r.ev.ok);
@@ -204,7 +217,6 @@ function writeDiff(ctx, t) {
   return join(ctx.runDir, `task-${t.n}.diff`);
 }
 
-const passed = (v) => !!v && v.spec === 'pass' && v.quality === 'approved';
 const findingsText = (v) => [`spec: ${v.spec}, quality: ${v.quality}`, ...v.findings.map((f) => `- [${f.severity}] ${f.text}`),
   ...v.ac.filter((a) => !a.proven).map((a) => `- unproven criterion: ${a.criterion} (${a.evidence})`)].join('\n');
 
@@ -212,7 +224,7 @@ const findingsText = (v) => [`spec: ${v.spec}, quality: ${v.quality}`, ...v.find
 async function review(ctx, r) {
   const { t } = r;
   const v = await ctx.readCall({
-    stage: 'waves', role: 'reviewer', task: t.id, ...REVIEWER, validate: okReview,
+    stage: 'waves', role: 'reviewer', task: t.id, ...REVIEWER, validate: (x) => okReview(x, t.criteria),
     input: [`# Review of Task ${t.n}`, r.brief, `## The diff file\n\n${writeDiff(ctx, t)}`,
       `## The implementer's summary\n\n${entry(ctx, t).summary ?? '(none)'}`, `## The Verify evidence\n\n${evidence(t.verify, r.ev)}`].join('\n\n'),
   });
@@ -230,7 +242,7 @@ async function reviews(ctx, recs) {
     if (ctx.stopping()) return false;
     const fixing = [];
     for (const r of todo) {
-      if (passed(r.verdict)) set(ctx, r.t, 'completed');
+      if (reviewPassed(r.verdict, r.t.criteria)) set(ctx, r.t, 'completed');
       else if (!r.verdict) set(ctx, r.t, 'open', 'no usable review after 3 attempts');
       else if (entry(ctx, r.t).reviewRounds >= REVIEW_ROUNDS) set(ctx, r.t, 'open', `findings left after ${REVIEW_ROUNDS} review rounds`);
       else fixing.push(r);
@@ -281,7 +293,7 @@ export async function repair(ctx, { label, files: given, evidence: first, check 
     const evs = new Map();
     let res = true;
     for (const t of touched) {
-      const ev = await runCheck(ctx, t.verify, `task-${t.n}.verify.txt`, files);
+      const ev = await runCheck(ctx, t.verify, `task-${t.n}.verify.txt`, files, t.files);
       evs.set(t.id, ev);
       if (!ev.ok) { res = `After your change the Verify command of Task ${t.n} fails.\n\n${evidence(t.verify, ev)}`; break; }
     }
@@ -294,7 +306,7 @@ export async function repair(ctx, { label, files: given, evidence: first, check 
     await pool(touched.filter((t) => ['completed', 'open'].includes(ctx.state.tasks[t.id]?.state)), async (t) => {
       entry(ctx, t).summary = w.value.summary;
       const v = await review(ctx, { t, brief: composeBrief(env.spec, t), ev: evs.get(t.id) });
-      if (v && !passed(v)) set(ctx, t, 'open', `needs fixes after the repair of ${label}`);
+      if (v && !reviewPassed(v, t.criteria)) set(ctx, t, 'open', `needs fixes after the repair of ${label}`);
     });
     return 'fixed';
   }
@@ -398,6 +410,7 @@ function plan(ctx, env) {
 async function run(ctx) {
   const { state } = ctx;
   const env = load(ctx);
+  collide(ctx, outputs(ctx));
   state.stage = 'waves';
   // Recovery: a task with its commit goes on to its review; one without returns to pending and runs cold.
   const done = steps(ctx);
@@ -414,6 +427,10 @@ async function run(ctx) {
   // An uncommitted change in the files of a task that is already in HEAD is what a killed review fix or repair left.
   restore(ctx, [...new Set(env.tasks.filter((t) => inHead(ctx, t) || back.some((r) => r.t === t)).flatMap((t) => t.files))]);
   ctx.save();
+  // A task still `committed` was killed before its wave's barrier finished (the review states come after it): run it
+  // first. A barrier that already passed with no output leaves no commit, so it runs again; it only checks.
+  const unbarriered = back.filter((r) => state.tasks[r.t.id].state === 'committed');
+  if (unbarriered.length) await barrier(ctx, unbarriered.flatMap((r) => r.t.files));
   for (const r of back) {
     if (ctx.stopping()) return 'stop';
     r.ev = await runCheck(ctx, r.t.verify, `task-${r.t.n}.verify.txt`, []);

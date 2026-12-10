@@ -351,7 +351,9 @@ async function handedIn(ctx) {
   const specPath = normalizePath(isAbsolute(opts.spec) ? relative(ctx.worktree, opts.spec) : opts.spec);
   if (specPath.startsWith('..') || !existsSync(join(ctx.worktree, specPath))) throw new Stop('spec-missing', `${opts.spec} is not a file of the worktree`);
   const mirrorPath = `${specPath}.tasks.json`;
-  const mirror = existsSync(join(ctx.worktree, mirrorPath)) ? readJson(join(ctx.worktree, mirrorPath)) : null;
+  // After this run's own seam revision the intake mirror is stale by design (derive writes the new one): do not compare to it.
+  const seamed = new RegExp(`^Foureyes-Step: ${state.id} spec-seam - \\d+$`, 'm').test(ctx.git(['log', '--format=%B', `${state.baseSha}..HEAD`]).out);
+  const mirror = !seamed && existsSync(join(ctx.worktree, mirrorPath)) ? readJson(join(ctx.worktree, mirrorPath)) : null;
   state.sol.proposal = 'not-required';
 
   const v = validate(ctx, specPath, false, mirror);

@@ -117,6 +117,19 @@ test('buildQuestion is null for one survivor and no unknown, and has no approach
   assert.equal(m.okAnswer({ unknowns: [{ id: 'u1', answer: 'y' }] }, q), true);
 });
 
+test('buildQuestion keeps only answerable options and unknowns; okAnswer and applyAnswer reject a foreign approach', () => {
+  const q = m.buildQuestion(pool, { ...arbiter, survivors: [1, 2, 9], recommended: 1, retainedUnknowns: ['a?', ' a? ', '', 'b?', 'c?', 'd?'] });
+  assert.deepEqual(q.approach.options.map((o) => o.n), [1, 2], 'recommended first, entry outside the pool dropped');
+  assert.deepEqual(q.unknowns.map((u) => u.text), ['a?', 'b?', 'c?'], 'distinct, non-blank, at most 3 beside a menu');
+  const one = { ...arbiter, survivors: [2], drops: [1], recommended: 2, retainedUnknowns: ['a?', 'b?', 'c?', 'd?', 'e?'] };
+  assert.equal(m.buildQuestion(pool, one).unknowns.length, 4);
+  const q1 = m.buildQuestion(pool, one);
+  assert.equal(m.okAnswer({ approach: 1, unknowns: [] }, q1), false, 'no approach question: approach must be null');
+  assert.equal(m.okAnswer({ approach: null, unknowns: [] }, q1), true);
+  assert.throws(() => m.applyAnswer(pool, arbiter, question, { ...answer, approach: 7 }));
+  assert.throws(() => m.applyAnswer(pool, one, q1, { approach: 1 }));
+});
+
 // ---------- tasks mirror ----------
 
 const task = (n, fence, extra = '') => `### Task ${n}: Thing ${n}

@@ -406,3 +406,50 @@ await new Promise((r) => setTimeout(r, 1500));`, lockFile)));
   m.releaseLock(own, t);
   assert.equal(existsSync(own), false);
 });
+
+test('takeLock kills a dead holder while its lock file is still in place', () => {
+  const path = join(tmp(), 'v.lock');
+  const gone = spawnSync('true');
+  writeFileSync(path, JSON.stringify({ pid: 2 ** 22 + 12345, pgid: gone.pid, token: 'x' }));
+  let seen = null;
+  const t = m.takeLock(path, { pid: process.pid }, () => { seen = existsSync(path); });
+  assert.ok(t);
+  assert.equal(seen, true);
+});
+
+test('verify output never holds a raw token, even while the check runs or after it is killed', async () => {
+  const c = started(repo());
+  const p = c.verify('echo sk-ant-SECRET1; printf sk-ant-SPLIT; sleep 30', 'live.txt');
+  const f = join(c.runDir, 'live.txt');
+  await until(() => existsSync(f) && readFileSync(f, 'utf8').includes('[token]'));
+  const now = readFileSync(f, 'utf8');
+  assert.match(now, /\[token\]/);
+  assert.doesNotMatch(now, /sk-ant|SECRET1|SPLIT/);
+  c.stop(); // the group dies mid-token
+  await p;
+  assert.doesNotMatch(readFileSync(f, 'utf8'), /sk-ant|SPLIT/);
+  c.close();
+});
+
+test('the run deadline bounds a running Verify and a running model call', async () => {
+  const c = started(repo(), { deadlineMin: 0.03 });
+  const t0 = Date.now();
+  const v = await c.verify('sleep 30', 'dl.txt');
+  assert.equal(v.timedOut, true);
+  assert.ok(Date.now() - t0 < 10000);
+  assert.equal(c.stopping(), true);
+  const t1 = Date.now();
+  const d = await m.runProcess('sleep', ['30'], '', { timeoutMs: 100 });
+  assert.equal(d.timedOut, true);
+  assert.ok(Date.now() - t1 < 10000);
+  c.close();
+});
+
+test('a repo whose default is trunk (no main, master or origin) is never committed on', () => {
+  const wt = repo();
+  sh(wt, 'branch', '-m', 'main', 'trunk');
+  const c = open(wt); m.prepareWorkspace(c); m.ensureBranch(c);
+  assert.equal(c.state.branch, 'foureyes/demo');
+  assert.equal(sh(wt, 'branch', '--show-current'), 'foureyes/demo');
+  c.close();
+});

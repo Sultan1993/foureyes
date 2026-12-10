@@ -54,3 +54,20 @@
 - [Important] fixed — The final sweep repeats one-time verification
 - [Important] fixed — The scheduler migration changes existing stats without a task owning the change
 - [Important] fixed — An unavailable M2 blocks the independent comparison
+
+## code · round 1 · 2026-12-10 · 204s
+- [Critical] fixed — The code seam can commit a pre-existing untracked file
+- [Critical] fixed — Resume can discard a verified code-seam fix and record it as fixed
+- [Critical] fixed — Resume skips a wave’s barrier once its task commits exist
+- [Critical] fixed — Resuming a handed-in spec can reject the runner’s own revision
+- [Critical] fixed — A normal task can pass with every acceptance criterion unproven
+- [Critical] fixed — Two deferred gates sharing a command can yield a successful run with one gate pending
+- [Critical] fixed — A failed Verify can leave edits that are later committed
+- [Critical] fixed — Verify lock takeover can start a new check before killing the old one
+- [Critical] fixed — The run deadline does not stop an active child
+- [Critical] fixed — Interrupted Verify can leave raw credentials in the run directory
+- [Critical] fixed — Default-branch protection misses repositories with a custom default
+- [Critical] fixed — The pause protocol can emit an unusable question or accept an invalid approach
+- [Critical] intentional — Invalid revisions skip Task 8’s Opus fallback
+- [Critical] fixed — Cost accounting can select an earlier usage record
+- [Critical] open — The pinned range omits the comparison deliverable and final gate evidence

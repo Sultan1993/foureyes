@@ -236,6 +236,44 @@ test('a later round without a usable verdict makes the seam unavailable (exit 3)
   fx.ctx.close();
 });
 
+test('a critique log path that was untracked at the start stops the code seam before anything is written (path-collision)', async () => {
+  const fx = fixture({ script: { codex: [verdict()] } });
+  writeFileSync(join(fx.wt, 'docs/spec-critique.md'), 'mine\n');
+  fx.ctx.state.untracked = ['docs/spec-critique.md'];
+  await m.closePhase(fx.ctx);
+  assert.equal(fx.n('codex'), 0);
+  assert.match(fx.ctx.state.reason, /path-collision: docs\/spec-critique\.md/);
+  assert.equal(fx.read('docs/spec-critique.md'), 'mine\n');
+  assert.deepEqual(fx.trail().filter((x) => x.startsWith('code-seam')), []);
+  fx.ctx.close();
+});
+
+test('a saved fixed disposition whose fix is gone from the tree is redone, never recorded from the file alone', async () => {
+  const fx = fixture({
+    script: { fix: [{ out: { status: 'DONE', summary: 's', concerns: [], dispositions: [{ finding: 1, disposition: 'fixed', note: 'n' }] }, writes: [{ path: 'a1.txt', content: 'fixed\n' }] }] },
+  });
+  const head = fx.head();
+  writeFileSync(join(fx.ctx.runDir, 'seam-code-r1.json'), JSON.stringify({ round: 1, gate: 'final', secs: 1, head, findings: [{ i: 1, severity: 'Important', text: 'a1 odd' }], dispositions: [{ i: 1, disposition: 'fixed', note: '' }] }));
+  await m.closePhase(fx.ctx);
+  assert.equal(fx.n('fix'), 1);
+  assert.equal(fx.read('a1.txt'), 'fixed\n');
+  assert.equal(sh(fx.wt, 'show', '--name-only', '--format=', fx.trail().length && sh(fx.wt, 'log', '--format=%H', '-F', '--grep=Foureyes-Step: rid1 code-seam - 1')).split('\n').sort().join(','), 'a1.txt,docs/spec-critique.md');
+  fx.ctx.close();
+});
+
+test('two deferred gates sharing a Verify command are each reviewed and completed', async () => {
+  const fx = fixture({
+    opts: { skipCritics: true },
+    tasks: [{ files: ['a1.txt'] }, { files: [], verify: 'true' }, { files: [], verify: 'true' }],
+    script: { gate: [{ out: { ac: [{ criterion: 'c2', proven: true, evidence: 'g2' }] } }, { out: { ac: [{ criterion: 'c3', proven: true, evidence: 'g3' }] } }] },
+  });
+  for (const i of [1, 2]) fx.ctx.state.tasks[i] = { state: 'pending', session: null, fixRounds: 0, reviewRounds: 0, reason: null };
+  await m.closePhase(fx.ctx);
+  assert.equal(fx.n('gate'), 2);
+  assert.deepEqual([1, 2].map((i) => fx.ctx.state.tasks[i].state), ['completed', 'completed']);
+  fx.ctx.close();
+});
+
 test('the stage never publishes: no push, no integration, no hosting-CLI call', () => {
   const src = readFileSync(new URL('./build-stage-close.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(src, /git\s+push|git\s+merge|\bgh\b|'push'|'merge'/);

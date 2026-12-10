@@ -39,7 +39,7 @@ export async function claude(call) {
   appendFileSync(seenFile, JSON.stringify({ key, i, ev: 'start', t: Date.now(), model: arg('--model'), resume: arg('--resume'), tools: arg('--tools'), stdin: call.stdin }) + '\n');
   await new Promise((r) => setTimeout(r, step.delayMs ?? 0));
   appendFileSync(seenFile, JSON.stringify({ key, i, ev: 'end', t: Date.now() }) + '\n');
-  const out = step.out ?? (kind === 'review' ? { spec: 'pass', quality: 'approved', findings: [], ac: [] } : kind === 'gate' ? { ac: [] } : { status: 'DONE', summary: 'did it', concerns: [], needs: '' });
+  const out = step.out ?? (kind === 'review' ? { spec: 'pass', quality: 'approved', findings: [], ac: [{ criterion: 'c' + /Task (\d+)/.exec(head)[1], proven: true, evidence: 'e' }] } : kind === 'gate' ? { ac: [] } : { status: 'DONE', summary: 'did it', concerns: [], needs: '' });
   return { out, writes: step.writes, exit: step.exit };
 }
 export const codex = () => ({ out: '' });
@@ -54,7 +54,7 @@ appendFileSync(file, JSON.stringify({ label, ev: 'end', t: Date.now() }) + '\\n'
 `);
 
 const BLOCKED = { status: 'BLOCKED', summary: '', concerns: [], needs: 'cannot do it' };
-const needsFixes = (text) => ({ spec: 'fail', quality: 'needs-fixes', findings: [{ severity: 'Important', text }], ac: [] });
+const needsFixes = (text) => ({ spec: 'fail', quality: 'needs-fixes', findings: [{ severity: 'Important', text }], ac: [{ criterion: 'c1', proven: false, evidence: 'no' }] });
 const put = (path, content) => ({ writes: [{ path, content }] });
 
 const taskMd = (t, i) => {
@@ -388,6 +388,65 @@ test('recovery: a committed task goes on to its review, an uncommitted one runs 
   assert.ok(!fx.calls('write1')[0].stdin.includes('interrupted attempt'));
   assert.equal(sh(fx.wt, 'show', 'HEAD:a1.txt'), '1');
   assert.equal(fx.status(), '');
+  fx.ctx.close();
+});
+
+test('a Verify that rewrites a sibling task\'s file is undone: the sibling commits only its own content', async () => {
+  const fx = fixture(() => ({
+    tasks: [{ files: ['a1.txt'], verify: 'echo x >> a2.txt' }, { files: ['a2.txt'] }],
+    script: { write1: [put('a1.txt', '1')], write2: [put('a2.txt', '2')] },
+  }));
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  assert.deepEqual([fx.state(1), fx.state(2)], ['failed', 'completed']);
+  assert.equal(sh(fx.wt, 'show', `${fx.shaOf('task 1 1')}:a2.txt`), '2');
+  assert.equal(fx.read('a2.txt'), '2');
+  fx.ctx.close();
+});
+
+test('recovery: a wave killed after its task commits and before its barrier runs the barrier before any review', async () => {
+  const fx = fixture((mark) => ({
+    tasks: [{ files: ['a1.txt'] }],
+    script: { write1: [put('a1.txt', '1')] },
+    opts: { barrier: `mkdir -p gen && echo g > gen/out.txt && ${mark('barrier')}`, barrierOutput: ['gen'] },
+  }));
+  let stopped = false;
+  const real = fx.ctx.verify;
+  fx.ctx.stopping = () => stopped;
+  fx.ctx.verify = async (cmd, ...a) => { if (cmd.includes('gen/out.txt')) stopped = true; return real(cmd, ...a); };
+  assert.equal(await m.execPhase(fx.ctx), 'stop');
+  assert.deepEqual(fx.trail(), ['task 0 1']);
+  assert.equal(fx.state(1), 'committed');
+  stopped = false;
+  fx.ctx.verify = real;
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  assert.deepEqual(fx.trail(), ['task 0 1', 'generated - 1', 'progress - 1']);
+  assert.equal(fx.state(1), 'completed');
+  fx.ctx.close();
+});
+
+test('a barrier output path that was untracked at the start stops the run before any write (path-collision)', async () => {
+  const fx = fixture(() => ({
+    tasks: [{ files: ['a1.txt'] }],
+    script: { write1: [put('a1.txt', '1')] },
+    opts: { barrier: 'true', barrierOutput: ['gen'] },
+  }));
+  mkdirSync(join(fx.wt, 'gen'));
+  writeFileSync(join(fx.wt, 'gen/keep.txt'), 'k');
+  fx.ctx.state.untracked = ['gen/keep.txt'];
+  assert.equal(await m.execPhase(fx.ctx), 'stop');
+  assert.match(fx.ctx.state.reason, /path-collision: gen\/keep\.txt/);
+  assert.equal(fx.calls('write1').length, 0);
+  fx.ctx.close();
+});
+
+test('a review with no ac entries does not pass the task: it is unusable and the task ends open', async () => {
+  const fx = fixture(() => ({
+    tasks: [{ files: ['a1.txt'] }],
+    script: { write1: [put('a1.txt', '1')], review1: Array(3).fill({ out: { spec: 'pass', quality: 'approved', findings: [], ac: [] } }) },
+  }));
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  assert.equal(fx.state(1), 'open');
+  assert.match(fx.reason(1), /no usable review/);
   fx.ctx.close();
 });
 

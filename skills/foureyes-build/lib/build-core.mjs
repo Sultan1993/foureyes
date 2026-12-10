@@ -3,7 +3,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import {
   existsSync, linkSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, renameSync, unlinkSync, lstatSync,
-  realpathSync, openSync, closeSync,
+  realpathSync, openSync, closeSync, writeSync,
 } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { dirname, join, resolve, sep } from 'node:path';
@@ -123,7 +123,7 @@ export function releaseLock(path, token) {
 }
 // Returns the holder's token, or null while a live holder has the lock. A dead holder is moved aside; the
 // aside file is compared with what was judged dead, and put back when another taker got in between.
-// onDead gets the dead holder's content (verify.lock kills the dead runner's check there).
+// onDead gets the dead holder's content, while the lock is still in place (verify.lock kills the dead runner's check there).
 // shortcut: a put-back that finds a third taker already in place drops the moved lock; upgrade to a lock dir with a lease if takers ever number more than a handful.
 export function takeLock(path, fields, onDead) {
   mkdirSync(dirname(path), { recursive: true });
@@ -137,6 +137,7 @@ export function takeLock(path, fields, onDead) {
     let pid = NaN;
     try { pid = JSON.parse(held).pid; } catch { /* only a foreign file is unparseable */ }
     if (alive(pid)) return null;
+    onDead?.(held); // before the lock is vacated: no other taker can start a check while the dead one still runs
     const aside = `${path}.dead.${process.pid}.${randomBytes(4).toString('hex')}`;
     try { renameSync(path, aside); } catch { continue; }
     if (readFileSync(aside, 'utf8') !== held) {
@@ -144,7 +145,6 @@ export function takeLock(path, fields, onDead) {
       unlinkSync(aside);
       continue;
     }
-    onDead?.(held);
     unlinkSync(aside);
   }
   return null;
@@ -192,6 +192,7 @@ function stepsOf(ctx, from) {
 function makeCtx({ state, runDir, opts, env, runLock, runToken, verifyLock }) {
   let stopped = false;
   const deadlineAt = opts.deadlineMin ? Date.now() + opts.deadlineMin * 60e3 : Infinity;
+  const within = (ms) => Math.max(0, Math.min(ms, deadlineAt - Date.now())); // a child never outlives the run deadline
   const ctx = {
     runDir, worktree: state.worktree, state, opts, env, steps: [], killed: [],
     log: (line) => appendFileSync(join(runDir, 'run.log'), `${new Date().toISOString()} ${redact(line)}\n`),
@@ -269,13 +270,13 @@ function makeCtx({ state, runDir, opts, env, runLock, runToken, verifyLock }) {
 
   ctx.readCall = async ({ stage, role, task, agent, model, input, validate }) => {
     const args = [...claudeArgs(agent, model, state.worktree).filter((a) => a !== '--no-session-persistence'), '--output-format', 'json'];
-    const r = await tries({ stage, role, task, family: 'claude', model }, () => runProcess('claude', args, input, { cwd: state.worktree, env: claudeEnv(env) }), answer(validate));
+    const r = await tries({ stage, role, task, family: 'claude', model }, () => runProcess('claude', args, input, { cwd: state.worktree, env: claudeEnv(env), timeoutMs: within(CALL_TIMEOUT_MS) }), answer(validate));
     return r?.value ?? null;
   };
 
   ctx.writeCall = async ({ stage, role, task, agent, model, files, input, validate, session }) => {
     const args = writerArgs(agent, model, state.worktree, files, { resume: session });
-    const r = await tries({ stage, role, task, family: 'claude', model }, () => runProcess('claude', args, input, { cwd: state.worktree, env: claudeEnv(env) }), answer(validate));
+    const r = await tries({ stage, role, task, family: 'claude', model }, () => runProcess('claude', args, input, { cwd: state.worktree, env: claudeEnv(env), timeoutMs: within(CALL_TIMEOUT_MS) }), answer(validate));
     return r ? { value: r.value, session: r.session ?? session ?? null } : null;
   };
 
@@ -283,7 +284,7 @@ function makeCtx({ state, runDir, opts, env, runLock, runToken, verifyLock }) {
     const cenv = { ...env, CODEX_CRITIC_UNTRUSTED: '1', ...(round ? { CODEX_CRITIC_ROUND: String(round), CODEX_CRITIC_MAX_ROUNDS: String(maxRounds ?? 2) } : {}) };
     const t0 = Date.now();
     const r = await tries({ stage, role: mode, family: 'codex', model: env.CODEX_CRITIC_MODEL ?? 'sol' },
-      () => runProcess(join(ROOT, 'scripts', 'codex-critic.sh'), [mode], input, { cwd: state.worktree, env: cenv }),
+      () => runProcess(join(ROOT, 'scripts', 'codex-critic.sh'), [mode], input, { cwd: state.worktree, env: cenv, timeoutMs: within(CALL_TIMEOUT_MS) }),
       (x) => (!validate || validate(x.out) ? { out: redact(x.out) } : null));
     return r ? { out: r.out, secs: Math.round((Date.now() - t0) / 1000) } : null;
   };
@@ -312,21 +313,35 @@ function makeCtx({ state, runDir, opts, env, runLock, runToken, verifyLock }) {
       mkdirSync(dirname(outPath), { recursive: true });
       const fd = openSync(outPath, 'w');
       let timedOut = false;
+      // Redacted as it streams: a runner killed mid-check leaves no raw token on disk. The tail that could still
+      // grow into a token is held back until the next chunk or the end.
+      const sink = () => {
+        let carry = '';
+        return {
+          push(d, final) {
+            const all = carry + d;
+            const cut = final ? all.length : all.length - (/(?:s|sk|sk-|sk-a|sk-an|sk-ant-?[\w-]*)$/.exec(all)?.[0].length ?? 0);
+            carry = all.slice(cut);
+            if (cut) writeSync(fd, redact(all.slice(0, cut)));
+          },
+        };
+      };
       const code = await new Promise((done) => {
-        let p;
-        try { p = spawn('sh', ['-c', command], { cwd: state.worktree, env, detached: true, stdio: ['ignore', fd, fd] }); } catch { done(127); return; }
+        let p; let c;
+        const outs = [sink(), sink()];
+        try { p = spawn('sh', ['-c', command], { cwd: state.worktree, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }); } catch { done(127); return; }
         live.add(p);
         rewriteLock(lock, { pid: process.pid, pgid: p.pid }, token);
         const timer = setTimeout(() => { timedOut = true; killGroup(p, 'SIGKILL'); },
-          opts.verifyTimeoutMin ? opts.verifyTimeoutMin * 60e3 : VERIFY_TIMEOUT_MS);
+          within(opts.verifyTimeoutMin ? opts.verifyTimeoutMin * 60e3 : VERIFY_TIMEOUT_MS));
+        [p.stdout, p.stderr].forEach((s, i) => s.setEncoding('utf8').on('data', (d) => outs[i].push(d)));
         p.on('error', () => { clearTimeout(timer); live.delete(p); done(127); });
-        p.on('exit', (c, sig) => { clearTimeout(timer); live.delete(p); killGroup(p, 'SIGKILL'); done(timedOut ? 124 : c ?? 128 + (sig ? 1 : 0)); });
+        p.on('exit', (cd, sig) => { clearTimeout(timer); live.delete(p); killGroup(p, 'SIGKILL'); c = timedOut ? 124 : cd ?? 128 + (sig ? 1 : 0); });
+        p.on('close', () => { outs.forEach((o) => o.push('', true)); done(c ?? 127); });
       });
+      if (timedOut) writeSync(fd, '\n[foureyes: the check timed out and was killed]\n');
       closeSync(fd);
-      if (timedOut) appendFileSync(outPath, '\n[foureyes: the check timed out and was killed]\n');
-      // shortcut: reads the whole output file into memory to redact it; upgrade to a streamed pass if checks print hundreds of MB.
-      const text = redact(readFileSync(outPath, 'utf8'));
-      writeFileSync(outPath, text);
+      const text = readFileSync(outPath, 'utf8');
       const tail = text.trimEnd().split('\n').slice(-80).join('\n');
       return { code, tail, dirtied: snap() !== before, sha, timedOut };
     } finally { releaseLock(lock, token); }
@@ -387,14 +402,19 @@ export function prepareWorkspace(ctx) {
   ctx.save();
 }
 
-// shortcut: falls back to `main` when origin/HEAD is unset and neither main nor master exists; upgrade to reading init.defaultBranch if repos with other defaults appear.
+// Rule, first that holds: origin/HEAD; the local branch named by init.defaultBranch; main, then master; the only
+// local branch. Otherwise null: no default is known, so the run never builds on the current branch.
 function defaultBranch(ctx) {
   const o = ctx.git(['symbolic-ref', '--short', '-q', 'refs/remotes/origin/HEAD']);
   if (o.code === 0) return o.out.trim().replace(/^origin\//, '');
-  return ['main', 'master'].find((b) => ctx.git(['show-ref', '--verify', '-q', `refs/heads/${b}`]).code === 0) ?? 'main';
+  const has = (b) => ctx.git(['show-ref', '--verify', '-q', `refs/heads/${b}`]).code === 0;
+  const cfg = ctx.git(['config', '--get', 'init.defaultBranch']).out.trim();
+  const named = [cfg, 'main', 'master'].find((b) => b && has(b));
+  if (named) return named;
+  const all = ctx.git(['for-each-ref', '--format=%(refname:short)', 'refs/heads']).out.trim().split('\n').filter(Boolean);
+  return all.length === 1 ? all[0] : null;
 }
 
-// shortcut: a default branch other than origin/HEAD, main or master counts as "another branch" and is built on in place; same upgrade as defaultBranch.
 export function ensureBranch(ctx) {
   const { state } = ctx;
   if (!state.plannedBranch) {
@@ -403,7 +423,8 @@ export function ensureBranch(ctx) {
   }
   const cur = ctx.git(['symbolic-ref', '--short', '-q', 'HEAD']);
   const current = cur.code === 0 ? cur.out.trim() : null;
-  if (current === null || current === defaultBranch(ctx)) {
+  const def = defaultBranch(ctx);
+  if (current === null || current === def || (def === null && current !== state.plannedBranch)) {
     if (ctx.git(['show-ref', '--verify', '-q', `refs/heads/${state.plannedBranch}`]).code === 0) throw new BuildError('branch-exists', state.plannedBranch);
     const r = ctx.git(['checkout', '-q', '-b', state.plannedBranch]);
     if (r.code !== 0) throw new BuildError('git-failed', `checkout: ${r.err.trim()}`);

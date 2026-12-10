@@ -126,9 +126,16 @@ export function okImplementer(x) {
     && (x.needs === undefined || x.needs === null || isStr(x.needs));
 }
 
-export function okReview(x) {
+// With `criteria` (the task's acceptance criteria): one `ac` entry per criterion, exact strings.
+export function okReview(x, criteria) {
   return isObj(x) && ['pass', 'fail', 'cannot-verify'].includes(x.spec) && ['approved', 'needs-fixes'].includes(x.quality)
-    && Array.isArray(x.findings) && x.findings.every(f => isObj(f) && isStr(f.severity) && isStr(f.text)) && okAc(x.ac);
+    && Array.isArray(x.findings) && x.findings.every(f => isObj(f) && isStr(f.severity) && isStr(f.text)) && okAc(x.ac)
+    && (!criteria || (x.ac.length === criteria.length && criteria.every(c => x.ac.filter(e => e.criterion === c).length === 1)));
+}
+
+// A normal task passes only with both verdicts good and every criterion proven.
+export function reviewPassed(v, criteria) {
+  return okReview(v, criteria) && v.spec === 'pass' && v.quality === 'approved' && v.ac.every(e => e.proven);
 }
 
 export function okGate(x, criteria) {
