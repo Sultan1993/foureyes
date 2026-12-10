@@ -16,6 +16,12 @@ const REVIEWER = { agent: 'foureyes-task-reviewer', model: 'sonnet' };
 const readJson = (p) => JSON.parse(readFileSync(p, 'utf8'));
 // The same rule as the spec stage: a spec without .md gets `<spec>-critique.md`.
 const critiqueOf = (specPath) => (/\.md$/.test(specPath) ? specPath.replace(/(-design)?\.md$/, '-critique.md') : `${specPath}-critique.md`);
+
+// The runner's own bookkeeping files change in its docs/progress/code-seam commits, never in a task's; reviewers must not count them as scope drift.
+const runnerOwned = (st) => {
+  const p = [st.specPath, st.specPath && `${st.specPath}.tasks.json`, st.specPath && critiqueOf(st.specPath), st.approachesPath].filter(Boolean);
+  return p.length ? `RUNNER-OWNED FILES (updated by the build runner itself, outside every task's file scope): ${p.join(', ')}\n` : '';
+};
 const heavy = (f) => f.severity !== 'Minor';
 
 // ---- the spec, its mirror and the tasks ----
@@ -127,7 +133,7 @@ async function refute(ctx, rec, heavies) {
   await pool(heavies, async (f) => {
     const v = await ctx.readCall({
       stage: 'code-seam', role: 'fact-check', agent: 'foureyes-refute-critic', model: TIER.frontier.model, validate: okRefute,
-      input: `WORKTREE: ${ctx.worktree}\nBASE_SHA: ${ctx.state.baseSha}\nHEAD_SHA: ${rec.head}\nFINDING: ${JSON.stringify(f)}\n`,
+      input: `WORKTREE: ${ctx.worktree}\nBASE_SHA: ${ctx.state.baseSha}\nHEAD_SHA: ${rec.head}\n${runnerOwned(ctx.state)}FINDING: ${JSON.stringify(f)}\n`,
     });
     const fact = String(v?.fact ?? '').trim();
     checks.push({ i: f.i, refuted: !!(v?.refuted && fact), reason: v ? `${v.reason}${fact ? ` Fact: ${fact}` : ''}` : 'fact-check unavailable after 3 attempts' });
@@ -152,7 +158,7 @@ async function codeSeam(ctx, env) {
     }
     if (!rec) {
       const head = headNow(ctx);
-      const input = `WORKTREE: ${ctx.worktree}\nBASE_SHA: ${state.baseSha}\nHEAD_SHA: ${head}\nSPEC_DOC: ${state.specPath}\n${k > 1 ? '\nChanged since your last pass: the fixes of the previous round; the critique log beside the spec shows how each finding was decided.\n' : ''}`;
+      const input = `WORKTREE: ${ctx.worktree}\nBASE_SHA: ${state.baseSha}\nHEAD_SHA: ${head}\nSPEC_DOC: ${state.specPath}\n${runnerOwned(state)}${k > 1 ? '\nChanged since your last pass: the fixes of the previous round; the critique log beside the spec shows how each finding was decided.\n' : ''}`;
       const r = await ctx.codexCall({ stage: 'code-seam', mode: 'code', input, round: k, maxRounds: max, validate: (o) => !!parseVerdict(o) });
       if (ctx.stopping()) return false;
       if (!r) { state.sol.code = 'unavailable'; ctx.save(); return true; }

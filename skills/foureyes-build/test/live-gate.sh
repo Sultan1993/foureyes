@@ -29,7 +29,7 @@ trap cleanup EXIT
 finish() {
   echo "LIVE-GATE $HOST: $1"
   # On a FAIL, show why before cleanup removes the run: the report's task, verification and open sections.
-  case "$1" in FAIL*) [ -n "${RUN:-}" ] && [ -f "$RUN/report.md" ] && sed -n '/^## Tasks/,/^## Sol/p' "$RUN/report.md" | head -80 | sed 's/^/REPORT /' ;; esac
+  case "$1" in FAIL*) [ -n "${RUN:-}" ] && [ -f "$RUN/report.md" ] && sed -n '/^## Tasks/,$p' "$RUN/report.md" | grep -v '^AC: ' | head -120 | sed 's/^/REPORT /' ;; esac
   case "$1" in PASS) exit 0 ;; NOT-RUN*) exit 77 ;; *) exit 1 ;; esac
 }
 
