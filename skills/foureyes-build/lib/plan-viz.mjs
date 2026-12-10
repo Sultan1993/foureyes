@@ -10,7 +10,6 @@
 // Content comes from the spec MARKDOWN; .tasks.json supplies the dependency
 // graph. tasks.json is the mirror, so section order matches task order.
 
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 
 // ---------- parsing ----------
 
@@ -416,7 +415,9 @@ ${plan.trailing && plan.trailing.trim() ? `<div class="brief">${mdToHtml(plan.tr
 
 // ---------- CLI ----------
 
-function main(argv) {
+async function main(argv) {
+  // node:fs is loaded here, not at module scope, so importers stay fs-free.
+  const { readFileSync, writeFileSync, existsSync } = await import('node:fs');
   const jsonMode = argv.includes('--json');
   const planPath = argv.find(a => !a.startsWith('--'));
   if (!planPath) { console.error('usage: plan-viz.mjs <plan.md> [--json]'); process.exit(1); }
