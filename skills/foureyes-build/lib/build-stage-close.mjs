@@ -1,1 +1,367 @@
-export function closePhase() { throw new Error('not implemented'); }
+// build-stage-close.mjs — the close phase: the Sol code seam (fact-checked findings, one fix call per round, one
+// commit per round), the final pass bound to HEAD, and the report. Git, models and Verify only through the Ctx.
+// The runner never publishes anything: no remote, no pull request.
+// Read from ctx.opts: skipCritics, codeRounds, serial, barrier, barrierOutput (string[]).
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
+import { PARALLEL, okRefute } from '../../foureyes-review/lib/review-run.mjs';
+import { parseTasks, normalizePath } from './plan-viz.mjs';
+import { FIX_ROUNDS, TIER, schedule, composeBrief, strayPaths, stepsDone, okFix, okGate, surfacePaths, renderReport, exitOf } from './build-exec.mjs';
+import { BuildError, EXIT } from './build-core.mjs';
+import { critiqueBlock, parseVerdict, upsertBlock } from './build-plan.mjs';
+import { repair, verifyAll } from './build-stage-exec.mjs';
+
+const PASSES = 3;
+const REVIEWER = { agent: 'foureyes-task-reviewer', model: 'sonnet' };
+const readJson = (p) => JSON.parse(readFileSync(p, 'utf8'));
+const heavy = (f) => f.severity !== 'Minor';
+
+// ---- the spec, its mirror and the tasks ----
+function load(ctx) {
+  const specAbs = resolve(ctx.worktree, ctx.state.specPath);
+  const mirror = `${specAbs}.tasks.json`;
+  const mirrorText = readFileSync(mirror, 'utf8');
+  const tasksJson = JSON.parse(mirrorText);
+  const tasks = parseTasks(tasksJson).map((t, i) => {
+    const f = t.fence ?? {};
+    return { ...t, n: t.id + 1, raw: tasksJson.tasks[i], verify: f.verifyCommand, criteria: f.acceptanceCriteria ?? [], files: (f.files ?? []).map(normalizePath) };
+  });
+  return { spec: readFileSync(specAbs, 'utf8'), mirror, mirrorText, tasksJson, tasks, byId: new Map(tasks.map((t) => [t.id, t])) };
+}
+
+const stateOf = (ctx, t) => ctx.state.tasks[t.id]?.state;
+const inHead = (ctx, t) => t.raw.status === 'completed' || ['committed', 'reviewing', 'completed', 'open'].includes(stateOf(ctx, t));
+const entry = (ctx, t) => (ctx.state.tasks[t.id] ??= { state: 'pending', session: null, fixRounds: 0, reviewRounds: 0, reason: null });
+function set(ctx, t, state, reason = null) {
+  Object.assign(entry(ctx, t), { state, reason });
+  ctx.log(`task ${t.n}: ${state}${reason ? ` (${reason})` : ''}`);
+  ctx.save();
+}
+const taskFiles = (ctx, env) => [...new Set(env.tasks.filter((t) => t.files.length && inHead(ctx, t)).flatMap((t) => t.files))];
+const headNow = (ctx) => ctx.git(['rev-parse', 'HEAD']).out.trim();
+const steps = (ctx) => stepsDone(ctx.git(['log', '--format=commit %H%n%B', `${ctx.state.baseSha}..HEAD`]).out, ctx.state.id);
+const nextN = (ctx, kind) => steps(ctx).filter((s) => s.kind === kind && s.task === null).length + 1;
+
+async function pool(items, fn) {
+  const queue = [...items];
+  await Promise.all(Array.from({ length: Math.min(PARALLEL, queue.length) }, async () => { while (queue.length) await fn(queue.shift()); }));
+}
+
+// ---- the tree ----
+const changedAmong = (ctx, paths) => strayPaths(ctx.git(['status', '--porcelain', '-uall', '--', ...paths]).out, [], []).map(normalizePath);
+
+function halt(ctx, allowed) {
+  const why = ctx.outsideCheck(allowed);
+  if (!why) return;
+  const { state } = ctx;
+  throw new BuildError(/branch changed|HEAD moved/.test(why) ? 'branch-changed' : 'stray-path', why, state.headSha === state.baseSha ? EXIT.failed : EXIT.partial);
+}
+
+// Puts the uncommitted change of paths back to HEAD (a file that was untracked at the start is never removed),
+// saving it as a patch first when a name is given.
+function discard(ctx, paths, patchName) {
+  const changed = changedAmong(ctx, paths);
+  if (!changed.length) return;
+  if (patchName) {
+    ctx.git(['add', '-A', '--', ...changed]);
+    ctx.write(patchName, ctx.git(['diff', '--cached', '--binary', 'HEAD', '--', ...changed]).out);
+    ctx.git(['reset', '-q', 'HEAD', '--', ...changed]);
+  }
+  const tracked = changed.filter((p) => ctx.git(['cat-file', '-e', `HEAD:${p}`]).code === 0);
+  if (tracked.length) ctx.git(['checkout', '-q', 'HEAD', '--', ...tracked]);
+  for (const p of changed) if (!tracked.includes(p) && !ctx.state.untracked.includes(p)) rmSync(join(ctx.worktree, p), { force: true });
+}
+
+// The mirror's statuses follow the run's terminal states; the commit holds the mirror alone. Runs before a pass, so
+// HEAD does not move after an all-green one.
+function syncMirror(ctx, env) {
+  let changed = false;
+  for (const raw of env.tasksJson.tasks) {
+    const s = ctx.state.tasks[raw.id]?.state;
+    if (['completed', 'open', 'failed', 'skipped'].includes(s) && raw.status !== s) { raw.status = s; changed = true; }
+  }
+  if (!changed) return;
+  env.tasksJson.lastUpdated = new Date().toISOString();
+  const indent = /^\{\n( +)/.exec(env.mirrorText)?.[1].length ?? 2;
+  env.mirrorText = `${JSON.stringify(env.tasksJson, null, indent)}${env.mirrorText.endsWith('\n') ? '\n' : ''}`;
+  writeFileSync(env.mirror, env.mirrorText);
+  ctx.commit({ kind: 'progress', n: nextN(ctx, 'progress'), paths: [relative(ctx.worktree, env.mirror)], message: 'progress: task states' });
+}
+
+const evidence = (command, r) => [`Command: \`${command}\``, `Exit code: ${r.code}`,
+  ...(r.reason === 'dirtied-tree' ? ['dirtied-tree: the command changed files in the worktree, which counts as a failure whatever it exited with'] : []),
+  `Full output: ${r.out}`, 'Last 80 lines:', r.tail].join('\n');
+
+// ---- the code seam ----
+async function fix(ctx, env, survivors, files) {
+  const list = survivors.map((f) => `${f.i}. [${f.severity}] ${f.text.replace(/\s+/g, ' ')}`).join('\n');
+  const all = (d) => new Map(survivors.map((f) => [f.i, d]));
+  let session = null;
+  let note = '';
+  for (let turn = 1; turn <= FIX_ROUNDS; turn += 1) {
+    const w = await ctx.writeCall({
+      stage: 'code-seam', role: 'code-fix', ...TIER.frontier, files, session, validate: (x) => okFix(x, survivors),
+      input: ['# Code seam fix', 'The critic reviewed the whole change against its spec and found the numbered problems below. Fix the cause in the task files; you may write no other file. Answer with one disposition per finding: fixed or open.', `Files:\n${files.map((f) => `- ${f}`).join('\n')}`, `Findings:\n${list}`, note].filter(Boolean).join('\n\n'),
+    });
+    if (ctx.stopping()) return null;
+    if (!w) break;
+    session = w.session;
+    halt(ctx, files);
+    const changed = changedAmong(ctx, files);
+    if (!changed.length) return all('open');
+    const cmds = [...new Set(env.tasks.filter((t) => inHead(ctx, t) && t.files.some((f) => changed.includes(f))).map((t) => t.verify))];
+    const bad = (await verifyAll(ctx, cmds)).find((r) => r.code !== 0);
+    if (ctx.stopping()) return null;
+    if (!bad) return new Map(w.value.dispositions.map((d) => [d.finding, d.disposition]));
+    note = `After your change a Verify command fails.\n\n${evidence(bad.command, bad)}`;
+  }
+  discard(ctx, files, 'code-seam-fix.failed.diff');
+  ctx.log('code seam: the fix did not pass Verify; it was discarded and its findings stay open');
+  return all('open');
+}
+
+async function refute(ctx, rec, heavies) {
+  const checks = [];
+  await pool(heavies, async (f) => {
+    const v = await ctx.readCall({
+      stage: 'code-seam', role: 'fact-check', agent: 'foureyes-refute-critic', model: TIER.frontier.model, validate: okRefute,
+      input: `WORKTREE: ${ctx.worktree}\nBASE_SHA: ${ctx.state.baseSha}\nHEAD_SHA: ${rec.head}\nFINDING: ${JSON.stringify(f)}\n`,
+    });
+    const fact = String(v?.fact ?? '').trim();
+    checks.push({ i: f.i, refuted: !!(v?.refuted && fact), reason: v ? `${v.reason}${fact ? ` Fact: ${fact}` : ''}` : 'fact-check unavailable after 3 attempts' });
+  });
+  return checks.sort((a, b) => a.i - b.i);
+}
+
+// Resolves false when the run is stopping.
+async function codeSeam(ctx, env) {
+  const { state, runDir } = ctx;
+  if (ctx.opts.skipCritics) { state.sol.code = 'skipped'; ctx.save(); return true; }
+  const max = ctx.opts.codeRounds ?? 2;
+  const critique = state.specPath.replace(/(-design)?\.md$/, '-critique.md');
+  const files = taskFiles(ctx, env);
+  for (let k = 1; k <= max; k += 1) {
+    const jf = join(runDir, `seam-code-r${k}.json`);
+    let rec = existsSync(jf) ? readJson(jf) : null;
+    if (steps(ctx).some((s) => s.kind === 'code-seam' && s.n === k)) { // committed: the saved verdict says whether the loop went on
+      if (!rec || rec.gate !== 'revise') return true;
+      continue;
+    }
+    if (!rec) {
+      const head = headNow(ctx);
+      const input = `WORKTREE: ${ctx.worktree}\nBASE_SHA: ${state.baseSha}\nHEAD_SHA: ${head}\nSPEC_DOC: ${state.specPath}\n${k > 1 ? '\nChanged since your last pass: the fixes of the previous round; the critique log beside the spec shows how each finding was decided.\n' : ''}`;
+      const r = await ctx.codexCall({ stage: 'code-seam', mode: 'code', input, round: k, maxRounds: max, validate: (o) => !!parseVerdict(o) });
+      if (ctx.stopping()) return false;
+      if (!r) { if (k === 1) state.sol.code = 'unavailable'; ctx.save(); return true; }
+      const v = parseVerdict(r.out);
+      ctx.write(`seam-code-r${k}.txt`, r.out);
+      rec = { round: k, gate: v.gate, secs: v.secs ?? r.secs, head, findings: v.findings };
+      writeFileSync(jf, JSON.stringify(rec, null, 2));
+    }
+    state.sol.code = 'ran';
+    state.reviewedSha = rec.head;
+    ctx.save();
+    if (!rec.dispositions) {
+      discard(ctx, files); // what a killed fix left
+      const heavies = rec.findings.filter(heavy);
+      const cf = join(runDir, `seam-code-r${k}.checks.json`);
+      let checks;
+      if (existsSync(cf)) checks = readJson(cf);
+      else {
+        checks = await refute(ctx, rec, heavies);
+        if (ctx.stopping()) return false;
+        ctx.write(`seam-code-r${k}.checks.json`, JSON.stringify(checks, null, 2));
+      }
+      const refuted = new Map(checks.filter((c) => c.refuted).map((c) => [c.i, c.reason]));
+      const survivors = heavies.filter((f) => !refuted.has(f.i));
+      const fixed = survivors.length ? await fix(ctx, env, survivors, files) : new Map();
+      if (!fixed) return false;
+      rec.dispositions = rec.findings.map((f) => (refuted.has(f.i) ? { i: f.i, disposition: 'rejected', note: refuted.get(f.i) }
+        : { i: f.i, disposition: fixed.get(f.i) ?? 'open', note: '' }));
+      writeFileSync(jf, JSON.stringify(rec, null, 2));
+    }
+    const rows = rec.findings.map((f) => ({ severity: f.severity, text: f.text, disposition: rec.dispositions.find((d) => d.i === f.i)?.disposition ?? 'open' }));
+    const abs = join(ctx.worktree, critique);
+    const log = existsSync(abs) ? readFileSync(abs, 'utf8') : `# Critique log — ${state.topic}\n\n`;
+    writeFileSync(abs, upsertBlock(log, critiqueBlock('code', k, state.date, rec.secs, rows)));
+    ctx.commit({ kind: 'code-seam', n: k, paths: [...files, critique], message: `code critique round ${k}` });
+    if (rec.gate !== 'revise') return true;
+  }
+  return true;
+}
+
+// ---- the final pass ----
+// Every distinct command with its owners: task Verify, the barrier, the gates that ran and the deferred gates.
+function commandsOf(ctx, env) {
+  const map = new Map();
+  const add = (command, owner) => { if (command) map.set(command, [...(map.get(command) ?? []), owner]); };
+  for (const t of env.tasks) if (t.files.length && inHead(ctx, t)) add(t.verify, { kind: 'task', t });
+  if (ctx.opts.barrier) add(ctx.opts.barrier, { kind: 'barrier' });
+  for (const t of env.tasks) if (!t.files.length && ['completed', 'open'].includes(stateOf(ctx, t))) add(t.verify, { kind: 'gate', t });
+  const done = env.tasks.filter((t) => ['completed', 'open'].includes(stateOf(ctx, t))).map((t) => t.id);
+  const failed = env.tasks.filter((t) => ['failed', 'skipped'].includes(stateOf(ctx, t))).map((t) => t.id);
+  for (const id of schedule(env.tasksJson, { serial: !!ctx.opts.serial, done, failed }).deferredGates) add(env.byId.get(id).verify, { kind: 'gate', t: env.byId.get(id), deferred: true });
+  return [...map.entries()];
+}
+
+// One repair of a failed command, by its first owner. The repair re-reviews the tasks it touched.
+async function repairOwner(ctx, env, r, owner) {
+  const check = async () => { const [x] = await verifyAll(ctx, [r.command]); return x.code === 0 || evidence(r.command, x); };
+  const files = owner.kind === 'task' ? owner.t.files
+    : owner.kind === 'barrier' ? taskFiles(ctx, env)
+      : owner.t.blockedBy.flatMap((d) => env.byId.get(d)?.files ?? []);
+  const label = owner.kind === 'task' ? `final Task ${owner.t.n}` : owner.kind === 'barrier' ? 'final barrier' : `final gate Task ${owner.t.n}`;
+  const res = await repair(ctx, { label, files, evidence: evidence(r.command, r), check });
+  if (res !== 'fixed' && owner.t && !ctx.stopping()) set(ctx, owner.t, 'failed', `final pass: Verify fails on HEAD (exit ${r.code})`);
+  return res;
+}
+
+// A deferred gate that never ran in a wave: the reviewer in gate mode maps its output to each criterion.
+async function reviewGate(ctx, env, t, r) {
+  const v = await ctx.readCall({
+    stage: 'final', role: 'gate', task: t.id, ...REVIEWER, validate: (x) => okGate(x, t.criteria),
+    input: [`# Gate review of Task ${t.n} (gate mode: the task has no files)`, composeBrief(env.spec, t), `## The Verify evidence\n\n${evidence(r.command, r)}`].join('\n\n'),
+  });
+  if (v) ctx.write(`task-${t.n}.review.json`, `${JSON.stringify(v, null, 2)}\n`);
+  const proven = !!v && t.criteria.every((c) => v.ac.find((a) => a.criterion === c).proven);
+  set(ctx, t, proven ? 'completed' : 'open', proven ? null : v ? 'the gate output does not show every criterion' : 'no usable gate review after 3 attempts');
+}
+
+// Resolves false when the run is stopping. Sets verifiedSha only for an all-green pass on the current HEAD.
+async function finalPass(ctx, env) {
+  const { state } = ctx;
+  const dead = new Map();
+  let results = [];
+  let green = false;
+  for (let pass = 1; pass <= PASSES && !ctx.stopping(); pass += 1) {
+    syncMirror(ctx, env);
+    const cmds = commandsOf(ctx, env).filter(([c]) => !dead.has(c));
+    results = await verifyAll(ctx, cmds.map(([c]) => c));
+    if (ctx.stopping()) return false;
+    ctx.log(`final pass ${pass}: ${results.length} command(s), ${results.filter((r) => r.code !== 0).length} failing`);
+    const bad = results.map((r, i) => ({ r, owner: cmds[i][1][0] })).filter((x) => x.r.code !== 0);
+    let moved = false;
+    if (!bad.length) {
+      const out = (ctx.opts.barrierOutput ?? []).map(normalizePath);
+      moved = !!(out.length && ctx.commit({ kind: 'generated', n: nextN(ctx, 'generated'), paths: out, message: 'generated output' }));
+      green = !moved && !dead.size;
+      if (!moved) break;
+      continue;
+    }
+    for (const b of bad) {
+      if (await repairOwner(ctx, env, b.r, b.owner) === 'fixed') { moved = true; break; }
+      if (ctx.stopping()) return false;
+      dead.set(b.r.command, b.r);
+    }
+    if (!moved) break;
+  }
+  if (ctx.stopping()) return false;
+  const last = new Map([...results.map((r) => [r.command, r]), ...dead]);
+  state.verification = [...last.values()].map((r) => ({ command: r.command, code: r.code, sha: r.sha, ...(r.reason ? { reason: r.reason } : {}) }));
+  state.verifiedSha = green && results.every((r) => r.sha === headNow(ctx)) ? headNow(ctx) : null;
+  ctx.save();
+  if (!state.verifiedSha) syncMirror(ctx, env); // states a failed repair or re-review changed; nothing is certified on this HEAD anyway
+  for (const [command, owners] of commandsOf(ctx, env)) {
+    const o = owners.find((x) => x.deferred && !['completed', 'open', 'failed'].includes(stateOf(ctx, x.t)));
+    if (o && last.get(command)?.code === 0) await reviewGate(ctx, env, o.t, last.get(command));
+  }
+  return true;
+}
+
+// ---- the report ----
+const seamRecords = (ctx, seam) => readdirSync(ctx.runDir).map((f) => new RegExp(`^seam-${seam}-r(\\d+)\\.json$`).exec(f)).filter(Boolean)
+  .map((m) => ({ k: Number(m[1]), rec: readJson(join(ctx.runDir, m[0])) })).sort((a, b) => a.k - b.k);
+
+function report(ctx, env) {
+  const { state } = ctx;
+  const blocking = [];
+  const info = [];
+  for (const t of env.tasks) {
+    const s = stateOf(ctx, t);
+    if (['failed', 'skipped', 'open'].includes(s)) blocking.push({ kind: t.files.length ? 'task' : 'gate', ref: `Task ${t.n}`, text: `${s}${ctx.state.tasks[t.id].reason ? `: ${ctx.state.tasks[t.id].reason}` : ''}` });
+  }
+  for (const v of state.verification ?? []) if (v.code !== 0) blocking.push({ kind: 'verify', ref: v.command, text: `exit ${v.code} on ${v.sha}${v.reason ? ` (${v.reason})` : ''}` });
+  if (!state.verifiedSha && !blocking.some((o) => o.kind === 'verify') && !['failed', 'partial'].includes(state.status)) blocking.push({ kind: 'verify', ref: 'final pass', text: 'no all-green pass on HEAD' });
+  for (const { k, rec } of seamRecords(ctx, 'code')) {
+    for (const d of rec.dispositions ?? []) {
+      const f = rec.findings.find((x) => x.i === d.i);
+      if (d.disposition === 'open' && heavy(f)) blocking.push({ kind: 'code-seam', ref: `round ${k} finding ${f.i}`, text: f.text.replace(/\s+/g, ' ') });
+    }
+  }
+  for (const { k, rec } of seamRecords(ctx, 'spec')) {
+    for (const d of rec.dispositions ?? []) {
+      const f = rec.findings.find((x) => x.i === d.i);
+      if (d.disposition === 'open' && heavy(f)) info.push({ kind: 'spec-seam', ref: `round ${k} finding ${f.i}`, text: f.text.replace(/\s+/g, ' ') });
+    }
+  }
+  if (state.reviewedSha && state.reviewedSha !== headNow(ctx)) {
+    const critique = state.specPath.replace(/(-design)?\.md$/, '-critique.md');
+    const blocks = ctx.git(['log', '--format=@@%h %s', '--name-only', `${state.reviewedSha}..HEAD`]).out.split('@@').filter(Boolean);
+    for (const b of blocks) {
+      const [head, ...files] = b.split('\n').map((l) => l.trim()).filter(Boolean);
+      if (files.length && !files.every((f) => f === critique)) info.push({ kind: 'after-review', ref: head.split(' ')[0], text: `${head.slice(head.indexOf(' ') + 1)}: made after the last commit Sol reviewed (${state.reviewedSha.slice(0, 9)})` });
+    }
+  }
+
+  let status = state.status;
+  let exit;
+  if (['failed', 'partial'].includes(status)) exit = exitOf({ ...state, status, open: blocking });
+  else {
+    exit = exitOf({ ...state, status: 'complete', open: blocking });
+    if (exit === EXIT.partial && state.headSha === state.baseSha) exit = EXIT.failed;
+    status = { [EXIT.failed]: 'failed', [EXIT.partial]: 'partial', [EXIT.singleModel]: 'single-model', [EXIT.complete]: 'complete' }[exit];
+  }
+  const reason = state.reason ?? (blocking[0] ? `${blocking[0].ref}: ${blocking[0].text}` : null);
+
+  const all = steps(ctx);
+  const evidenceOf = {};
+  const tasks = {};
+  for (const t of env.tasks) {
+    const f = join(ctx.runDir, `task-${t.n}.review.json`);
+    if (existsSync(f)) evidenceOf[t.id] = readJson(f);
+    tasks[t.id] = { state: stateOf(ctx, t) ?? t.raw.status ?? 'pending', subject: t.subject, commits: all.filter((s) => s.task === t.id).map((s) => s.sha.slice(0, 9)) };
+  }
+  const calls = existsSync(join(ctx.runDir, 'calls.jsonl')) ? readFileSync(join(ctx.runDir, 'calls.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+  const pick = existsSync(join(ctx.runDir, 'pick.json')) ? readJson(join(ctx.runDir, 'pick.json')) : null;
+  const defaults = [
+    ...(pick ? [`approach ${pick.chosen} chosen by ${pick.by}`, ...pick.assumptions.map((a) => `assumption: ${a}`)] : []),
+    ...(state.sol.spec === 'not-required' ? ['the handed-in spec went to execution with no Sol spec round'] : []),
+    ...(ctx.opts.skipCritics ? ['--skip-critics: no Sol step ran'] : []),
+  ];
+  const out = {
+    ...state, status, exit, reason, evidence: evidenceOf, tasks, criteria: Object.fromEntries(env.tasks.map((t) => [t.id, t.criteria])),
+    open: [...blocking, ...info], defaults,
+    surfaces: surfacePaths(ctx.git(['diff', '--name-only', `${state.baseSha}..HEAD`]).out.split('\n').filter(Boolean)),
+    cost: { wallSecs: Math.round((Date.now() - Date.parse(state.startedAt)) / 1000), claudeCalls: calls.filter((c) => c.family === 'claude').length, codexCalls: calls.filter((c) => c.family === 'codex').length },
+  };
+  const { md, json } = renderReport(out);
+  ctx.write('report.md', md);
+  ctx.write('report.json', `${JSON.stringify(json, null, 2)}\n`);
+  Object.assign(state, { status, exit, reason, endedAt: new Date().toISOString(), headSha: headNow(ctx) });
+  ctx.save();
+}
+
+// → 'continue' | 'stop'. 'stop' with no status change means ctx.stopping(); a stray path, a moved HEAD or a changed
+// branch ends it with status and reason set (and the report still written).
+export async function closePhase(ctx) {
+  const { state } = ctx;
+  const env = load(ctx);
+  state.stage = 'code-seam';
+  ctx.save();
+  try {
+    if (!['failed', 'partial'].includes(state.status)) {
+      if (!await codeSeam(ctx, env)) return 'stop';
+      state.stage = 'final';
+      ctx.save();
+      if (!await finalPass(ctx, env)) return 'stop';
+    }
+  } catch (e) {
+    if (!(e instanceof BuildError) || !['stray-path', 'branch-changed'].includes(e.reason)) throw e;
+    Object.assign(state, { status: e.exit === EXIT.partial ? 'partial' : 'failed', reason: e.message });
+    ctx.log(`close phase stopped: ${e.message}`);
+    ctx.save();
+  }
+  state.stage = 'report';
+  report(ctx, env);
+  return 'continue';
+}
