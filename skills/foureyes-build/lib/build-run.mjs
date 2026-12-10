@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // build-run.mjs — the foureyes-build CLI: run, resume, wait. It sequences the stages (spec, execution, close)
 // over one Ctx; every stage is re-entrant, so `resume` is the same pipeline on a reloaded run.
-import { copyFileSync, existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BuildError, EXIT, loadRun, openRun } from './build-core.mjs';
@@ -78,6 +78,8 @@ export function parseArgs(cmd, argv) {
 // ---- the pipeline ----
 const readJson = (p) => JSON.parse(readFileSync(p, 'utf8'));
 const now = () => new Date().toISOString();
+const DEADLINE_MIN = 480;
+const putJson = (path, obj) => { writeFileSync(`${path}.tmp`, JSON.stringify(obj, null, 2)); renameSync(`${path}.tmp`, path); };
 const settled = (state) => ['failed', 'partial', 'paused'].includes(state.status);
 
 // --spec-only: nothing ran, so no verification and no Sol code seam is owed.
@@ -135,7 +137,7 @@ const refused = (e) => { process.stderr.write(`${e.reason ?? 'error'}: ${e.messa
 
 export async function runBuild(opts) {
   let ctx;
-  try { ctx = openRun(opts); } catch (e) { if (e instanceof BuildError) return refused(e); throw e; }
+  try { ctx = openRun({ ...opts, deadlineMin: opts.deadlineMin ?? DEADLINE_MIN }); } catch (e) { if (e instanceof BuildError) return refused(e); throw e; }
   return drive(ctx);
 }
 
@@ -150,10 +152,12 @@ export async function resumeBuild(runDir, opts = {}) {
     } else if (!existsSync(join(dir, 'answer.json'))) return refused(new BuildError('answer-needed', 'a paused run needs --answer-file'));
   } else if (raw.status !== 'running') return summary(raw, dir); // nothing to resume
   let ctx;
+  // a `wait` started now must not read the old pause
+  if (raw.status === 'paused') putJson(join(dir, 'run.json'), { ...raw, status: 'running', pid: process.pid });
   try { ctx = loadRun(dir, { env: opts.env }); } catch (e) {
     if (!(e instanceof BuildError)) throw e;
     // the run stays resumable (move back to the branch, then resume); the reason is for the coordinator
-    if (e.reason !== 'run-locked') writeFileSync(join(dir, 'run.json'), JSON.stringify({ ...raw, reason: e.reason, reasonDetail: e.message }, null, 2));
+    putJson(join(dir, 'run.json'), e.reason === 'run-locked' ? raw : { ...raw, reason: e.reason, reasonDetail: e.message });
     return refused(e);
   }
   Object.assign(ctx.state, { exit: null, reason: null, reasonDetail: null });

@@ -167,6 +167,7 @@ test('a brief run ends on a feature branch, verified at the head, with a report;
   const w = world();
   const r = await BRIEF(w).done;
   assertBuilt(w, r);
+  assert.equal(w.state().opts.deadlineMin, 480);
   assert.deepEqual(trailers(w), ['docs - 1', 'spec-seam - 1', 'docs - 2', 'task 0 1', 'progress - 1', 'task 1 1', 'progress - 2', 'code-seam - 1']);
   const again = await w.run(['--brief-file', w.brief]).done;
   assert.equal(again.code, 2);
@@ -241,6 +242,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
 
 // ---- crash recovery ----
 const KILLS = {
+  'after staging the first commit': { name: 'git', match: '\\sadd -A' },
   'after staging a task': { name: 'git', match: '\\sadd -A', nth: 3 },
   'after branch creation': { name: 'git', match: 'checkout -q -b' },
   'right after the first commit': { name: 'git', match: '\\scommit -q' },
@@ -332,6 +334,19 @@ test('resume with the checkout moved to main at the same commit and a file stage
   assert.equal(w.state().reason, 'branch-changed');
 });
 
+test('resume applies the deadline stored in run.json', async () => {
+  const w = world();
+  w.set({ kill: { name: 'claude', match: '^# Your assignment: Task 1' } });
+  assert.equal((await BRIEF(w).done).sig, 'SIGKILL');
+  const s = w.state();
+  writeFileSync(join(w.runDir, 'run.json'), JSON.stringify({ ...s, opts: { ...s.opts, deadlineMin: 0.0001 } }));
+  w.set({});
+  const r = await w.resume().done;
+  assert.equal(r.code, 2);
+  assert.match(lastLine(r), /^RUN: interrupted/);
+  assert.equal(w.claudeCalls('# Your assignment: Task 1').length, 1);
+});
+
 test('a paused run needs its answer file; resumed with the fixture answer it continues with the answered approach', async () => {
   const w = world({ scenario: { arbiter: FIX('arbiter') } });
   const first = await BRIEF(w, ['--ask', 'approach']).done;
@@ -346,7 +361,10 @@ test('a paused run needs its answer file; resumed with the fixture answer it con
 
   const answer = join(dirname(w.runDir), 'note.answer.json');
   writeFileSync(answer, JSON.stringify(FIX('answer')));
-  const r = await w.resume(['--answer-file', answer]).done;
+  const resumed = w.resume(['--answer-file', answer]);
+  await until(() => w.state().status !== 'paused');
+  assert.equal(w.state().status, 'running', 'wait never sees the stale pause');
+  const r = await resumed.done;
   assertBuilt(w, r);
   assert.deepEqual(JSON.parse(readFileSync(join(w.runDir, 'answer.json'), 'utf8')), FIX('answer'));
   assert.match(w.claudeCalls('ASSIGNMENT: A (draft)')[0].stdin, /### 1 — Flat file\nWHAT: w1/);
