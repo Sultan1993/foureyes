@@ -208,3 +208,39 @@ test('a Steps field with no fence flags both no-metadata and has-steps', () => {
   assert.ok(kinds.includes('no-metadata'));
   assert.ok(kinds.includes('has-steps'));
 });
+
+test('normalizePath: one spelling, NFC, case kept', () => {
+  const nfd = 'café.txt';
+  assert.equal(normalizePath('./a/./b.txt'), 'a/b.txt');
+  assert.equal(normalizePath('a//b.txt'), 'a/b.txt');
+  assert.equal(normalizePath(nfd), normalizePath('café.txt'));
+  assert.notEqual(normalizePath('A.txt'), normalizePath('a.txt'));
+});
+
+test('computeWaves: shared path moves higher id to a later wave, one problem', () => {
+  const tasks = parseTasks(plan([
+    T(0, {}, { files: ['./src//x.js'] }),
+    T(1, {}, { files: ['src/x.js'] }),
+    T(2, {}, { files: ['src/y.js'], deletes: ['src/x.js'] }),
+  ]));
+  const r = computeWaves(tasks);
+  assert.deepEqual(r.waves, [[0], [1], [2]]);
+  assert.equal(r.problems.filter(p => p.kind === 'file-overlap').length, 2);
+  for (const w of r.waves) {
+    const all = w.flatMap(id => tasks.find(t => t.id === id).fence.files.map(normalizePath));
+    assert.equal(new Set(all).size, all.length);
+  }
+});
+
+test('computeWaves serial: width 1, same order', () => {
+  const tasks = parseTasks(plan([T(0), T(1), T(2, { blockedBy: [0] })]));
+  assert.deepEqual(computeWaves(tasks).waves, [[0, 1], [2]]);
+  assert.deepEqual(computeWaves(tasks, { serial: true }).waves, [[0], [1], [2]]);
+});
+
+test('deletes is a known fence key; overlap reaches analyze', () => {
+  const a = analyze(plan([T(0, {}, { deletes: ['src/old.js'] }), T(1, {}, { files: ['src/f0.js'] })]));
+  assert.ok(!kinds(a).includes('unknown-key'));
+  assert.ok(kinds(a).includes('file-overlap'));
+  assert.deepEqual(a.waves, [[0], [1]]);
+});

@@ -30,16 +30,21 @@ export function extractFence(description) {
 }
 
 export function normalizePath(p) {
-  return String(p).trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/\/+/g, '/');
+  const s = String(p).trim().replace(/\\/g, '/').normalize('NFC');
+  const rest = s.split('/').filter(c => c !== '' && c !== '.').join('/');
+  return s.startsWith('/') ? '/' + rest : rest; // case kept; leading slash kept so absolute paths stay detectable
 }
 
-// ---------- waves (Kahn layering) ----------
+// ---------- waves (Kahn layering, file-aware) ----------
 
-export function computeWaves(tasks) {
+// opts.serial: every wave holds one task. Otherwise a ready task whose normalized
+// path is already taken in the wave waits for a later wave (lower id goes first).
+export function computeWaves(tasks, opts = {}) {
   const ids = new Set(tasks.map(t => t.id));
   const problems = [];
   // unknown refs: flag, ignore edge
   const deps = new Map();
+  const files = new Map();
   for (const t of tasks) {
     const real = [];
     for (const d of t.blockedBy) {
@@ -47,15 +52,28 @@ export function computeWaves(tasks) {
       else real.push(d);
     }
     deps.set(t.id, real);
+    files.set(t.id, [...new Set([...(t.fence?.files ?? []), ...(t.fence?.deletes ?? [])].map(normalizePath))]);
   }
   const waves = [];
   const placed = new Set();
+  const flagged = new Set();
   let remaining = tasks.map(t => t.id);
   while (remaining.length) {
-    const ready = remaining.filter(id => deps.get(id).every(d => placed.has(d)));
+    const ready = remaining.filter(id => deps.get(id).every(d => placed.has(d))).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     if (!ready.length) break; // cycle among remaining
-    waves.push(ready);
-    ready.forEach(id => placed.add(id));
+    const wave = [];
+    const owner = new Map(); // normalized path -> task id in this wave
+    for (const id of ready) {
+      if (opts.serial && wave.length) break;
+      const clash = files.get(id).find(f => owner.has(f));
+      if (clash === undefined) { wave.push(id); files.get(id).forEach(f => owner.set(f, id)); continue; }
+      if (!flagged.has(id)) {
+        flagged.add(id);
+        problems.push({ kind: 'file-overlap', task: id, detail: `${clash} also touched by task ${owner.get(clash)} — moved to a later wave` });
+      }
+    }
+    waves.push(wave);
+    wave.forEach(id => placed.add(id));
     remaining = remaining.filter(id => !placed.has(id));
   }
   if (remaining.length) {
@@ -69,12 +87,11 @@ export function computeWaves(tasks) {
 // The complete set foureyes-build reads out of a task's json:metadata fence.
 // Anything else is inert — see the unknown-key detector below.
 export const FENCE_KEYS = new Set([
-  'files', 'verifyCommand', 'modelTier', 'acceptanceCriteria', 'blockedBy', 'model',
+  'files', 'verifyCommand', 'modelTier', 'acceptanceCriteria', 'blockedBy', 'model', 'deletes',
 ]);
 
 export function detectProblems(tasks, waves) {
   const problems = [];
-  const byId = new Map(tasks.map(t => [t.id, t]));
 
   for (const t of tasks) {
     if (/^\*\*Steps:\*\*/m.test(t.description))
@@ -103,19 +120,6 @@ export function detectProblems(tasks, waves) {
   if (tasks.length > 0 && frontier / tasks.length > 0.3)
     problems.push({ kind: 'frontier-heavy', task: null, detail: `${frontier}/${tasks.length} tasks are frontier (>30%) — plan smell: incomplete specification` });
 
-  // same-wave file overlap
-  for (const wave of waves) {
-    const seen = new Map(); // normalized path -> task id
-    for (const id of wave) {
-      const t = byId.get(id);
-      for (const f of (t?.fence?.files ?? [])) {
-        const n = normalizePath(f);
-        if (seen.has(n) && seen.get(n) !== id)
-          problems.push({ kind: 'file-overlap', task: id, detail: `${n} also touched by task ${seen.get(n)} in the same wave — write race` });
-        else seen.set(n, id);
-      }
-    }
-  }
   return problems;
 }
 
