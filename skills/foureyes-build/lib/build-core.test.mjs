@@ -204,6 +204,8 @@ export const codex = (c) => plan().codex[c.n] ?? plan().codex.at(-1);`);
   assert.equal(lines[0].family, 'claude');
   const argv = fk.calls()[0].argv;
   assert.ok(!argv.includes('--no-session-persistence') && argv.includes('--settings'));
+  const allow = argv.slice(argv.indexOf('--allowedTools') + 1, argv.indexOf('--permission-mode'));
+  assert.ok(allow.length > 0 && !allow.includes('Bash') && allow.every((x) => !/^Bash$/.test(x)));
   assert.deepEqual(argv.slice(argv.indexOf('--output-format'), argv.indexOf('--output-format') + 2), ['--output-format', 'json']);
   assert.equal(fk.calls()[0].stdin, 'in');
 
@@ -359,4 +361,48 @@ test('openRun ignores GIT_DIR and GIT_INDEX_FILE from a calling hook', () => {
   assert.equal(c.state.baseSha, expected);
   assert.equal(sh(wt, 'branch', '--show-current'), 'foureyes/demo');
   c.close();
+});
+
+test('locks: a reader never sees an empty lock, and exactly one taker wins a dead holder', async () => {
+  const lockFile = join(tmp(), 'x.lock');
+  const lib = JSON.stringify(new URL('./build-core.mjs', import.meta.url).href);
+  let k = 0;
+  const run = (code, ...args) => { const f = join(tmp(), `c${k += 1}.mjs`); writeFileSync(f, code); return spawn('node', [f, ...args], { stdio: ['ignore', 'pipe', 'inherit'] }); };
+  const out = (p) => new Promise((r) => { let o = ''; p.stdout.on('data', (d) => { o += d; }); p.on('exit', () => r(o)); });
+
+  // (a) create, rewrite and release in a child while this process reads
+  const churn = run(`import * as m from ${lib};
+for (let i = 0; i < 1500; i += 1) { const t = m.takeLock(process.argv[2], { pid: process.pid, pgid: null }); if (t) { m.rewriteLock(process.argv[2], { pid: process.pid, pgid: i }, t); m.releaseLock(process.argv[2], t); } }`, lockFile);
+  const done = out(churn);
+  let reads = 0; let torn = 0; let live = true;
+  churn.on('exit', () => { live = false; });
+  while (live) {
+    let s = null;
+    try { s = readFileSync(lockFile, 'utf8'); } catch { /* absent */ }
+    if (s !== null) { reads += 1; try { assert.equal(typeof JSON.parse(s).pid, 'number'); } catch { torn += 1; } }
+    await new Promise((r) => setImmediate(r));
+  }
+  await done;
+  assert.ok(reads > 0);
+  assert.equal(torn, 0);
+
+  // (b) six takers start together against one dead holder
+  const gone = spawn('true'); await new Promise((r) => gone.on('exit', r));
+  writeFileSync(lockFile, JSON.stringify({ pid: gone.pid, token: 'dead' }));
+  const at = Date.now() + 2000;
+  const takers = Array.from({ length: 6 }, () => out(run(`import * as m from ${lib};
+while (Date.now() < ${at}) {}
+const t = m.takeLock(process.argv[2], { pid: process.pid });
+console.log(t ? 'WIN' : 'LOSE');
+await new Promise((r) => setTimeout(r, 1500));`, lockFile)));
+  const results = (await Promise.all(takers)).map((s) => s.trim());
+  assert.equal(results.filter((r) => r === 'WIN').length, 1, results.join(','));
+
+  // release only removes the holder's own lock
+  const own = join(tmp(), 'y.lock');
+  const t = m.takeLock(own, { pid: process.pid });
+  m.releaseLock(own, 'someone-else');
+  assert.ok(existsSync(own));
+  m.releaseLock(own, t);
+  assert.equal(existsSync(own), false);
 });

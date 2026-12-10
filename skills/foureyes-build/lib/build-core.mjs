@@ -2,7 +2,7 @@
 // executor, the outside check and recovery. No stage logic: the stages call this through a Ctx.
 import { spawn, spawnSync } from 'node:child_process';
 import {
-  existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, renameSync, unlinkSync, lstatSync,
+  existsSync, linkSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, renameSync, unlinkSync, lstatSync,
   realpathSync, openSync, closeSync,
 } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
@@ -106,23 +106,48 @@ function killLeftovers(worktree) {
 }
 
 // ---- locks ----
-// Creates the lock file exclusively. A holder that is dead is moved aside first, so one taker wins; onDead
-// gets its content (verify.lock kills the dead runner's check there). Returns false while a live holder has it.
-function takeLock(path, content, onDead) {
+// A lock file is never empty or partial: its content is written to a temp file first, then link()ed into
+// place (create: EEXIST is atomic) or rename()d over it (rewrite). Every holder has a random token, so a
+// release removes only its own file.
+const putTemp = (path, text) => {
+  const tmp = `${path}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`;
+  writeFileSync(tmp, text);
+  return tmp;
+};
+export function rewriteLock(path, fields, token) {
+  const tmp = putTemp(path, JSON.stringify({ ...fields, token }));
+  renameSync(tmp, path);
+}
+export function releaseLock(path, token) {
+  try { if (JSON.parse(readFileSync(path, 'utf8')).token === token) unlinkSync(path); } catch { /* gone, or not ours */ }
+}
+// Returns the holder's token, or null while a live holder has the lock. A dead holder is moved aside; the
+// aside file is compared with what was judged dead, and put back when another taker got in between.
+// onDead gets the dead holder's content (verify.lock kills the dead runner's check there).
+// shortcut: a put-back that finds a third taker already in place drops the moved lock; upgrade to a lock dir with a lease if takers ever number more than a handful.
+export function takeLock(path, fields, onDead) {
   mkdirSync(dirname(path), { recursive: true });
-  for (let i = 0; i < 3; i += 1) {
-    try { writeFileSync(path, content, { flag: 'wx' }); return true; } catch (e) { if (e.code !== 'EEXIST') throw e; }
-    let held = '';
+  const token = randomBytes(8).toString('hex');
+  const text = JSON.stringify({ ...fields, token });
+  for (let i = 0; i < 6; i += 1) {
+    const tmp = putTemp(path, text);
+    try { linkSync(tmp, path); return token; } catch (e) { if (e.code !== 'EEXIST') throw e; } finally { unlinkSync(tmp); }
+    let held;
     try { held = readFileSync(path, 'utf8'); } catch { continue; }
     let pid = NaN;
-    try { pid = JSON.parse(held).pid; } catch { /* torn write: treated as dead */ }
-    if (alive(pid)) return false;
-    const aside = `${path}.dead.${process.pid}`;
+    try { pid = JSON.parse(held).pid; } catch { /* only a foreign file is unparseable */ }
+    if (alive(pid)) return null;
+    const aside = `${path}.dead.${process.pid}.${randomBytes(4).toString('hex')}`;
     try { renameSync(path, aside); } catch { continue; }
+    if (readFileSync(aside, 'utf8') !== held) {
+      try { linkSync(aside, path); } catch { /* someone else holds it now */ }
+      unlinkSync(aside);
+      continue;
+    }
     onDead?.(held);
-    try { unlinkSync(aside); } catch { /* already gone */ }
+    unlinkSync(aside);
   }
-  return false;
+  return null;
 }
 
 // ---- git, outside any Ctx ----
@@ -164,7 +189,7 @@ function stepsOf(ctx, from) {
 }
 
 // ---- the Ctx ----
-function makeCtx({ state, runDir, opts, env, runLock, verifyLock }) {
+function makeCtx({ state, runDir, opts, env, runLock, runToken, verifyLock }) {
   let stopped = false;
   const deadlineAt = opts.deadlineMin ? Date.now() + opts.deadlineMin * 60e3 : Infinity;
   const ctx = {
@@ -178,7 +203,7 @@ function makeCtx({ state, runDir, opts, env, runLock, verifyLock }) {
     write: (name, text) => writeFileSync(join(runDir, name), redact(text)),
     stop() { stopped = true; killLive(); },
     stopping: () => stopped || Date.now() > deadlineAt,
-    close() { try { unlinkSync(runLock); } catch { /* already gone */ } },
+    close() { releaseLock(runLock, runToken); },
     git: (args, extra) => plainGit(state.worktree, args, env, extra),
   };
   const git = (...a) => ctx.git(...a);
@@ -268,9 +293,9 @@ function makeCtx({ state, runDir, opts, env, runLock, verifyLock }) {
     const lock = verifyLock;
     const outPath = resolve(runDir, outFile);
     const allowed = allowedOutputs.map(normalizePath);
-    const mine = JSON.stringify({ pid: process.pid, pgid: null });
     const killDead = (held) => { try { const g = JSON.parse(held).pgid; if (g) process.kill(-g, 'SIGKILL'); } catch { /* group already gone */ } };
-    while (!takeLock(lock, mine, killDead)) {
+    let token;
+    while (!(token = takeLock(lock, { pid: process.pid, pgid: null }, killDead))) {
       if (ctx.stopping()) return { code: -1, tail: 'stopped before the check started', dirtied: false, sha: headNow() };
       await sleep(100);
     }
@@ -291,7 +316,7 @@ function makeCtx({ state, runDir, opts, env, runLock, verifyLock }) {
         let p;
         try { p = spawn('sh', ['-c', command], { cwd: state.worktree, env, detached: true, stdio: ['ignore', fd, fd] }); } catch { done(127); return; }
         live.add(p);
-        writeFileSync(lock, JSON.stringify({ pid: process.pid, pgid: p.pid }));
+        rewriteLock(lock, { pid: process.pid, pgid: p.pid }, token);
         const timer = setTimeout(() => { timedOut = true; killGroup(p, 'SIGKILL'); },
           opts.verifyTimeoutMin ? opts.verifyTimeoutMin * 60e3 : VERIFY_TIMEOUT_MS);
         p.on('error', () => { clearTimeout(timer); live.delete(p); done(127); });
@@ -299,11 +324,12 @@ function makeCtx({ state, runDir, opts, env, runLock, verifyLock }) {
       });
       closeSync(fd);
       if (timedOut) appendFileSync(outPath, '\n[foureyes: the check timed out and was killed]\n');
+      // shortcut: reads the whole output file into memory to redact it; upgrade to a streamed pass if checks print hundreds of MB.
       const text = redact(readFileSync(outPath, 'utf8'));
       writeFileSync(outPath, text);
       const tail = text.trimEnd().split('\n').slice(-80).join('\n');
       return { code, tail, dirtied: snap() !== before, sha, timedOut };
-    } finally { try { unlinkSync(lock); } catch { /* taken over */ } }
+    } finally { releaseLock(lock, token); }
   };
 
   return ctx;
@@ -333,7 +359,8 @@ export function openRun(opts) {
   const dirs = repoDirs(worktree, env);
   if (existsSync(runDir)) throw new BuildError('run-dir-exists', runDir);
   if (inside(runDir, worktree) && !inside(runDir, dirs.gitDir)) throw new BuildError('run-dir-inside-worktree', runDir);
-  if (!takeLock(dirs.runLock, JSON.stringify({ pid: process.pid }))) throw new BuildError('run-locked', dirs.runLock);
+  const runToken = takeLock(dirs.runLock, { pid: process.pid });
+  if (!runToken) throw new BuildError('run-locked', dirs.runLock);
   mkdirSync(runDir, { recursive: true });
   const state = {
     version: 1, id: opts.id ?? `${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${randomBytes(3).toString('hex')}`,
@@ -343,7 +370,7 @@ export function openRun(opts) {
     opts: JSON.parse(JSON.stringify({ ...opts, env: undefined })), tasks: {},
     sol: { proposal: null, spec: null, code: null }, exit: null,
   };
-  const ctx = makeCtx({ state, runDir, opts, env, ...dirs });
+  const ctx = makeCtx({ state, runDir, opts, env, runToken, ...dirs });
   ctx.save();
   return ctx;
 }
@@ -360,12 +387,14 @@ export function prepareWorkspace(ctx) {
   ctx.save();
 }
 
+// shortcut: falls back to `main` when origin/HEAD is unset and neither main nor master exists; upgrade to reading init.defaultBranch if repos with other defaults appear.
 function defaultBranch(ctx) {
   const o = ctx.git(['symbolic-ref', '--short', '-q', 'refs/remotes/origin/HEAD']);
   if (o.code === 0) return o.out.trim().replace(/^origin\//, '');
   return ['main', 'master'].find((b) => ctx.git(['show-ref', '--verify', '-q', `refs/heads/${b}`]).code === 0) ?? 'main';
 }
 
+// shortcut: a default branch other than origin/HEAD, main or master counts as "another branch" and is built on in place; same upgrade as defaultBranch.
 export function ensureBranch(ctx) {
   const { state } = ctx;
   if (!state.plannedBranch) {
@@ -391,8 +420,9 @@ export function loadRun(runDir, extra = {}) {
   const state = JSON.parse(readFileSync(join(dir, 'run.json'), 'utf8'));
   const env = cleanEnv(extra.env ?? process.env);
   const dirs = repoDirs(state.worktree, env);
-  if (!takeLock(dirs.runLock, JSON.stringify({ pid: process.pid }))) throw new BuildError('run-locked', dirs.runLock);
-  const ctx = makeCtx({ state, runDir: dir, opts: state.opts ?? {}, env, ...dirs });
+  const runToken = takeLock(dirs.runLock, { pid: process.pid });
+  if (!runToken) throw new BuildError('run-locked', dirs.runLock);
+  const ctx = makeCtx({ state, runDir: dir, opts: state.opts ?? {}, env, runToken, ...dirs });
   try {
     const cur = ctx.git(['symbolic-ref', '--short', '-q', 'HEAD']);
     const current = cur.code === 0 ? cur.out.trim() : null;
