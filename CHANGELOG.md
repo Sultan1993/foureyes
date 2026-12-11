@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.5.0](https://github.com/Sultan1993/foureyes/compare/v1.4.8...v1.5.0) (2026-12-11)
+
+
+### Features
+
+* **build:** implementers run their own task's Verify; foureyes names no machine ([#23](https://github.com/Sultan1993/foureyes/issues/23)) ([8a1d3cc](https://github.com/Sultan1993/foureyes/commit/8a1d3cc414a1f54e13ad5e44a9edeb30b7e22f2d))
+* **review:** a latent defect is reported as Minor, never deleted ([#20](https://github.com/Sultan1993/foureyes/issues/20)) ([8ed4afa](https://github.com/Sultan1993/foureyes/commit/8ed4afaa4af066dc4135bfc1af8e71119dbc966f))
+
+
+### Bug Fixes
+
+* **build:** checks obey the user's Bash hooks and never run in POSIX sh ([#21](https://github.com/Sultan1993/foureyes/issues/21)) ([13024fa](https://github.com/Sultan1993/foureyes/commit/13024faa49b9ad751f3d5b9c2c572d5207a469f2))
+
 ## [1.4.8](https://github.com/Sultan1993/foureyes/compare/v1.4.7...v1.4.8) (2026-12-10)
 
 
