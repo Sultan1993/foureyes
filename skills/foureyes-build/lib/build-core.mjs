@@ -28,14 +28,28 @@ export class BuildError extends Error {
   }
 }
 
+// The commands an implementer may run to try its own task's Verify: a prefix rule for the leading words of each
+// part, since Claude Code checks every part of a compound command (and of a $(...)) on its own.
+export function verifyRules(command) {
+  const parts = []; let cur = ''; let q = null;
+  for (let i = 0; i < command.length; i += 1) {
+    const c = command[i];
+    if (q) { if (c === q) q = null; cur += c; } else if (c === "'" || c === '"') { q = c; cur += c; } else if (/[;|&()`\n]/.test(c)) { parts.push(cur); cur = ''; } else cur += c;
+  }
+  parts.push(cur);
+  const leads = parts.map((p) => { const w = []; for (const x of p.trim().split(/\s+/)) { if (!/^[A-Za-z_][\w.+-]*$/.test(x)) break; w.push(x); } return w.join(' '); });
+  return [...new Set(leads.filter(Boolean))].map((l) => `Bash(${l}:*)`);
+}
+
 // ---- model arguments ----
 export function writerArgs(agent, model, worktree, files, opts = {}) {
   const { body, effort } = agentSpec(agent);
   // The real path in the prompt is what lets `resume` find a leftover call by its command line.
   return ['-p', '--system-prompt', `${body}\n\nWorking tree: ${realpathSync(worktree)}`, '--model', model,
     ...(effort ? ['--effort', effort] : []),
-    '--setting-sources', 'user', '--strict-mcp-config', '--tools', WRITER_TOOLS,
+    '--setting-sources', 'user', '--strict-mcp-config', '--tools', opts.verify ? `${WRITER_TOOLS},Bash` : WRITER_TOOLS,
     '--allowedTools', 'Read', 'Grep', 'Glob', 'WebSearch', ...files.map((f) => editRule(normalizePath(f))),
+    ...(opts.verify ? [...verifyRules(opts.verify), 'Bash(tail:*)'] : []),
     '--permission-mode', 'dontAsk', '--output-format', 'json',
     ...(opts.resume ? ['--resume', opts.resume] : [])];
 }
@@ -301,8 +315,8 @@ function makeCtx({ state, runDir, opts, env, runLock, runToken, verifyLock }) {
     return r?.value ?? null;
   };
 
-  ctx.writeCall = async ({ stage, role, task, agent, model, files, input, validate, session }) => {
-    const args = writerArgs(agent, model, state.worktree, files, { resume: session });
+  ctx.writeCall = async ({ stage, role, task, agent, model, files, input, validate, session, verify }) => {
+    const args = writerArgs(agent, model, state.worktree, files, { resume: session, verify });
     const r = await tries({ stage, role, task, family: 'claude', model }, () => runProcess('claude', args, input, { cwd: state.worktree, env: claudeEnv(env), timeoutMs: within(CALL_TIMEOUT_MS) }), answer(validate));
     return r ? { value: r.value, session: r.session ?? session ?? null } : null;
   };

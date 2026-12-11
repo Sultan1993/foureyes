@@ -241,6 +241,12 @@ mistakes, not against a hostile brief.
   never runs; when a task's Verify or the barrier is refused, the run stops before any
   writer starts (`verify-refused`). Commands run in your shell when it is bash or zsh,
   otherwise bash, never POSIX `sh`.
+- **Implementers may run their own Verify.** An implementer's Bash allows the
+  leading words of each part of its task's Verify (`builder run`, `grep`, `test`…)
+  and `tail`, nothing else, so it can build, read the error and fix before it
+  answers. That adds no reach: Verify already runs the code the implementer writes.
+  Your hooks apply to it as to any Claude Bash call. The runner still runs Verify
+  itself, and only that result counts.
 - **Runner-owned git runs no hooks** (`core.hooksPath=/dev/null`, literal
   pathspecs), and every commit is limited to the files its task lists. Models never
   run git.

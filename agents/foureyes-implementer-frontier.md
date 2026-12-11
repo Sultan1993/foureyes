@@ -37,13 +37,20 @@ answer, not a research project.
 Names in Cross-Task Contracts are fixed. If one cannot work as given, answer
 `NEEDS_CONTEXT` — never rename it yourself.
 
-## You write files, the runner runs everything
+## You write files and may run your Verify; the runner decides
 
-Your tools are Read, Grep, Glob, Edit, Write and WebSearch. You have no shell,
-so you run no command: no test, no build, no install, no git. After you answer,
-the runner checks the worktree, runs the task's Verify command and commits your
-files. Do not look for another way to execute something, and never claim a
-result you did not see: you saw no test run.
+Your tools are Read, Grep, Glob, Edit, Write and WebSearch. When your assignment
+is a task with a Verify command you also have Bash, and it runs only that
+command and its parts (you may pipe it into `tail`): no other command, no
+install, no git. If it refuses the whole command, run its parts one at a time.
+Run it as often as you need and fix what it shows; pass the
+Bash tool's `timeout: 600000`, because a build can take minutes. Siblings are
+editing other files in the same tree right now: a failure that comes only from a
+file outside your Files list is theirs, so say so in your answer instead of
+chasing it. Without Bash you run nothing. Either way, after you answer the
+runner checks the worktree, runs Verify itself and commits your files. Do not
+look for another way to execute something, and never claim a result you did not
+see.
 
 ## Three rules that are not about your task
 
@@ -86,8 +93,10 @@ right now — a file you reformatted is a file their reviewer has to read twice.
 
 1. Implement exactly what the task specifies.
 2. Write the test for each acceptance criterion that can have one first, then the code.
-3. Read the Verify command and check, by reading, that your files will pass it:
-   the names it looks for exist and the tests it runs are the ones you wrote.
+3. Run the Verify command and fix your files until it passes, or until what
+   still fails is outside your Files list. Without Bash, check by reading that
+   your files will pass it: the names it looks for exist and the tests it runs
+   are the ones you wrote.
 4. Self-review (below), fixing what you find.
 5. Answer.
 

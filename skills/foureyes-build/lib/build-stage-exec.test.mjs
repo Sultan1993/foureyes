@@ -36,7 +36,7 @@ export async function claude(call) {
   const key = kind + (/Task (\d+)/.exec(head)?.[1] ?? '');
   const i = seen().filter((s) => s.key === key && s.ev === 'start').length;
   const step = (script[key] ?? [])[i] ?? {};
-  appendFileSync(seenFile, JSON.stringify({ key, i, ev: 'start', t: Date.now(), model: arg('--model'), resume: arg('--resume'), tools: arg('--tools'), stdin: call.stdin }) + '\n');
+  appendFileSync(seenFile, JSON.stringify({ key, i, ev: 'start', t: Date.now(), model: arg('--model'), resume: arg('--resume'), tools: arg('--tools'), bash: call.argv.filter((a) => a.startsWith('Bash(')), stdin: call.stdin }) + '\n');
   await new Promise((r) => setTimeout(r, step.delayMs ?? 0));
   appendFileSync(seenFile, JSON.stringify({ key, i, ev: 'end', t: Date.now() }) + '\n');
   const out = step.out ?? (kind === 'review' ? { spec: 'pass', quality: 'approved', findings: [], ac: [{ criterion: 'c' + /Task (\d+)/.exec(head)[1], proven: true, evidence: 'e' }] } : kind === 'gate' ? { ac: [] } : { status: 'DONE', summary: 'did it', concerns: [], needs: '' });
@@ -119,7 +119,7 @@ test('a two-task wave: writers overlap, Verify waits for both and runs one at a 
   assert.ok(v1e <= v2s || v2e <= v1s, 'Verify commands do not overlap');
   assert.equal(fx.calls('write1')[0].model, 'opus');
   assert.equal(fx.calls('write2')[0].model, 'sonnet');
-  assert.ok(!fx.calls('write1')[0].tools.includes('Bash') && fx.calls('review1')[0].tools.includes('Bash'));
+  assert.ok(fx.calls('write1')[0].tools.endsWith(',Bash') && fx.calls('review1')[0].tools.includes('Bash'));
   assert.deepEqual([fx.state(1), fx.state(2)], ['completed', 'completed']);
   fx.ctx.close();
 });
@@ -196,6 +196,10 @@ test('a failing Verify gets at most 2 fix turns with the exit code, the last 80 
   assert.equal(await m.execPhase(fx.ctx), 'continue');
   const fixes = fx.calls('fix1');
   assert.equal(fixes.length, 2);
+  for (const c of [...fx.calls('write1'), ...fixes]) {
+    assert.match(c.tools, /,Bash$/, 'the implementer may run its own Verify');
+    assert.deepEqual(c.bash, ['Bash(seq:*)', 'Bash(exit:*)', 'Bash(tail:*)']);
+  }
   for (const f of fixes) {
     assert.ok(f.stdin.includes('Exit code: 3'));
     assert.ok(f.stdin.includes(join(fx.ctx.runDir, 'task-1.verify.txt')));

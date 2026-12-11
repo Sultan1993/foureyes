@@ -159,7 +159,7 @@ async function write(ctx, r, cold) {
   ctx.write(`task-${t.n}.brief.md`, r.brief);
   if (t.files.every((f) => t.deletes.includes(f))) { entry(ctx, t).summary = 'The task only deletes files; the runner removed them.'; return; }
   const call = (role, note) => ctx.writeCall({
-    stage: 'waves', role, task: t.id, ...r.who, files: t.files, validate: okImplementer,
+    stage: 'waves', role, task: t.id, ...r.who, files: t.files, verify: t.verify, validate: okImplementer,
     input: `# Your assignment: Task ${t.n} only\n\n${r.brief}${note ? `\n\nNote: ${note}` : ''}`,
   });
   let w = await call('implementer', cold && 'an earlier, interrupted attempt may have left partial work in your files. Read them as they are before you write.');
@@ -177,7 +177,7 @@ async function fixTurn(ctx, r, problem) {
   const session = RESUME ? entry(ctx, t).session : null;
   const text = `# Fix turn: Task ${t.n}\n\n${problem}\n\nFix the cause in your own files, then answer in the same JSON as before.`;
   took(ctx, r, await ctx.writeCall({
-    stage: 'waves', role: 'fix', task: t.id, ...r.who, files: t.files, session, validate: okImplementer,
+    stage: 'waves', role: 'fix', task: t.id, ...r.who, files: t.files, verify: t.verify, session, validate: okImplementer,
     input: session ? text : `${text}\n\nThis is a new session and your earlier attempt is in the tree. The assignment was:\n\n${r.brief}`,
   }));
 }

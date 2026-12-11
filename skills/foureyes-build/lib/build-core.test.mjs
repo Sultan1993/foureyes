@@ -183,10 +183,13 @@ test('writerArgs follows the smoke record; read calls resume-capable, JSON, and 
   assert.equal(a[a.indexOf('--tools') + 1], tools);
   const allowed = a.slice(a.indexOf('--allowedTools') + 1, a.indexOf('--permission-mode'));
   assert.deepEqual(allowed, ['Read', 'Grep', 'Glob', 'WebSearch', 'Edit(/src/x.js)', 'Edit(/y.md)']);
-  assert.ok(!a.some((x) => /Bash/.test(x)) && !a.includes('--no-session-persistence'));
+  assert.ok(!a.slice(a.indexOf('--tools'), a.indexOf('--permission-mode')).some((x) => /Bash/.test(x)) && !a.includes('--no-session-persistence'), 'no shell without a Verify');
   assert.deepEqual(a.slice(a.indexOf('--output-format'), a.indexOf('--output-format') + 2), ['--output-format', 'json']);
   assert.deepEqual(a.slice(-2), ['--resume', 'sid']);
   assert.ok(a[a.indexOf('--system-prompt') + 1].includes(wt));
+  const wv = m.writerArgs('foureyes-implementer', 'sonnet', wt, ['x.js'], { verify: "builder run ./gradlew :a:test --tests '*X*' && test 1 -eq 1" });
+  assert.equal(wv[wv.indexOf('--tools') + 1], `${tools},Bash`);
+  assert.deepEqual(wv.slice(wv.indexOf('--allowedTools') + 1, wv.indexOf('--permission-mode')).slice(-3), ['Bash(builder run:*)', 'Bash(test:*)', 'Bash(tail:*)']);
 
   const dir = tmp();
   writeFileSync(join(dir, 'h.mjs'), `import { readFileSync } from 'node:fs';
@@ -507,4 +510,10 @@ test('a repo whose default is trunk (no main, master or origin) is never committ
   assert.equal(c.state.branch, 'foureyes/demo');
   assert.equal(sh(wt, 'branch', '--show-current'), 'foureyes/demo');
   c.close();
+});
+
+test('verifyRules: a prefix rule for the leading words of each part, quotes kept whole, nothing for an argument-led part', () => {
+  assert.deepEqual(m.verifyRules("builder run ./gradlew :x && test $(grep -c 'a;b|c' f.xml) -eq 1"), ['Bash(builder run:*)', 'Bash(test:*)', 'Bash(grep:*)']);
+  assert.deepEqual(m.verifyRules('npm test -- x 2>&1 | tail -5'), ['Bash(npm test:*)', 'Bash(tail:*)']);
+  assert.deepEqual(m.verifyRules('FOO=1 make'), []);
 });
