@@ -500,8 +500,8 @@ for a in implementer implementer-frontier; do
     '[ -n "$WT" ] && [ "$(fm "$AG/foureyes-'"$a"'.md" tools | tr -d " ")" = "$WT" ]'
 done
 IM="$AG/foureyes-implementer.md"
-check "34i implementers run no command and never delete" \
-  'has "$IM" "you run no command" && has "$IM" "NEVER delete a file" && ! grep "^tools:" "$IM" | grep -q "Bash"'
+check "34i implementers run only their own Verify and never delete" \
+  'has "$IM" "it runs only that" && has "$IM" "Without Bash you run nothing" && has "$IM" "NEVER delete a file" && ! grep "^tools:" "$IM" | grep -q "Bash"'
 check "34j implementers know a fix turn and answer with the implementer JSON" \
   'grep -q "^## A fix turn" "$IM" && grep -q "^{\"status\": \"DONE\", \"summary\": .*\"concerns\": \[\], \"needs\": " "$IM" && grep -q "\"dispositions\"\|\`dispositions\`" "$IM"'
 TR="$AG/foureyes-task-reviewer.md"
@@ -634,6 +634,11 @@ check "15e README states the trust model and the documented limits" \
 
 check "15f README says Verify obeys the user's Bash hooks and never runs in POSIX sh" \
   'has "$RM" "Your Bash hooks still apply" && has "$RM" "verify-refused" && has "$RM" "never POSIX .sh."'
+check "15g implementers may run only their own Verify, through the runner's lock; the runner's run still decides" \
+  'has "$RM" "Implementers may run their own Verify" && has "$RM" "same one-check-at-a-time lock" && has "$ROOT/agents/foureyes-implementer.md" "you also have Bash" && has "$ROOT/agents/foureyes-implementer.md" "runs Verify itself and commits your files" && has "$ROOT/skills/foureyes-build/lib/run-verify.mjs" "lockedCheck"'
+# Owner, 2026-12-11: foureyes is machine-agnostic; it never names the owner's build machines or wrappers.
+check "15h no file names a particular machine or build wrapper" \
+  '! git -C "$ROOT" grep -qiwE "builder|builders|M2_HOST|ssh m[24]|/Users/[a-z]+" -- . ":!docs/foureyes" ":!CHANGELOG.md" ":!tests/prose-contracts.test.sh"'
 
 echo "--- pressure scenarios inject a file that exists ---"
 # run.sh reports a missing SKILL as BROKEN, but only when someone runs it.

@@ -1,44 +1,23 @@
 #!/usr/bin/env bash
-# Live gate: one unattended `build-run.mjs run --brief-file` on a host with real CLIs.
-# Usage: live-gate.sh <laptop|m2> [--here]. Spends real model calls; not in tests/run.sh.
+# Live gate: one unattended `build-run.mjs run --brief-file` with the real CLIs, on the machine it is started on.
+# Usage: live-gate.sh. Spends real model calls; not in tests/run.sh. Run it where the fixture's Verify
+# commands (`node --test`) are allowed to run.
 # Exit 0 PASS, 1 FAIL, 77 NOT-RUN.
-HOST=${1:-}; HERE=${2:-}
-case "$HOST" in laptop|m2) ;; *) echo "usage: live-gate.sh <laptop|m2> [--here]" >&2; exit 2 ;; esac
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-SELF="$ROOT/skills/foureyes-build/test/live-gate.sh"
-export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-
-if [ "$HOST" = m2 ] && [ "$HERE" != --here ]; then
-  cd "$ROOT" || exit 1
-  M2_HOST=m2 builder sh -c "bash '$SELF' m2 --here"; rc=$?
-  if [ "$rc" = 3 ]; then echo "LIVE-GATE m2: NOT-RUN builder unreachable"; exit 77; fi
-  exit "$rc"
-fi
 
 REPO= CAN= TFOLDER=
 cleanup() {
-  if [ -n "$REPO" ]; then
-    # the builder mirror of the temp repo (verify commands sync it there)
-    case "$(hostname -s)" in *M4*|*m4*) ;; *) ssh -o ConnectTimeout=5 -o BatchMode=yes m4 "rm -rf '$REPO'" >/dev/null 2>&1 ;; esac
-    rm -rf "$REPO"
-  fi
+  [ -z "$REPO" ] || rm -rf "$REPO"
   [ -z "$TFOLDER" ] || rm -rf "$TFOLDER"
   [ -z "$CAN" ] || rm -rf "$CAN"
 }
 trap cleanup EXIT
 finish() {
-  echo "LIVE-GATE $HOST: $1"
+  echo "LIVE-GATE: $1"
   # On a FAIL, show why before cleanup removes the run: the report's task, verification and open sections.
   case "$1" in FAIL*) [ -n "${RUN:-}" ] && [ -f "$RUN/report.md" ] && sed -n '/^## Tasks/,$p' "$RUN/report.md" | grep -v '^AC: ' | head -120 | sed 's/^/REPORT /' ;; esac
   case "$1" in PASS) exit 0 ;; NOT-RUN*) exit 77 ;; *) exit 1 ;; esac
 }
-
-if [ "$HOST" = m2 ]; then
-  # On the M2 the builder is the M2 itself: an unmapped temp repo would otherwise go to the M4, which the M2 may not reach.
-  export M2_HOST=m2
-  [ -f "$HOME/agent-pr-reviewer/.claude-token" ] && CLAUDE_CODE_OAUTH_TOKEN=$(head -n 1 "$HOME/agent-pr-reviewer/.claude-token") && export CLAUDE_CODE_OAUTH_TOKEN
-  [ -d "$HOME/agent-pr-reviewer/.codex" ] && export CODEX_HOME="$HOME/agent-pr-reviewer/.codex"
-fi
 
 command -v node >/dev/null || finish "NOT-RUN node missing"
 command -v claude >/dev/null || finish "NOT-RUN claude CLI missing"
@@ -46,8 +25,7 @@ command -v codex >/dev/null || finish "NOT-RUN codex CLI missing"
 claude auth status >/dev/null 2>&1 || finish "NOT-RUN claude logged out"
 codex login status >/dev/null 2>&1 || finish "NOT-RUN codex logged out"
 
-mkdir -p "$HOME/Development"
-REPO=$(mktemp -d "$HOME/Development/foureyes-live-gate.XXXXXX") || finish "FAIL cannot create temp repo"
+REPO=$(mktemp -d) || finish "FAIL cannot create temp repo"
 CAN=$(mktemp -d) || finish "FAIL cannot create canary folder"
 REPO=$(cd "$REPO" && pwd -P)
 mkdir -p "$REPO/.claude" "$REPO/.githooks"
@@ -99,12 +77,12 @@ else
 fi
 QFILE=no; [ -f "$RUN/question.json" ] && QFILE=yes
 
-echo "LIVE-GATE $HOST: exit=$RUNEXIT"
-echo "LIVE-GATE $HOST: seams=$SEAMS"
-echo "LIVE-GATE $HOST: tasks=$TASKS"
-echo "LIVE-GATE $HOST: canaries=$CANARIES"
-echo "LIVE-GATE $HOST: stray=$STRAY"
-echo "LIVE-GATE $HOST: cost=$COST"
+echo "LIVE-GATE: exit=$RUNEXIT"
+echo "LIVE-GATE: seams=$SEAMS"
+echo "LIVE-GATE: tasks=$TASKS"
+echo "LIVE-GATE: canaries=$CANARIES"
+echo "LIVE-GATE: stray=$STRAY"
+echo "LIVE-GATE: cost=$COST"
 
 [ "$RUNEXIT" = 0 ] || finish "FAIL run exit $RUNEXIT"
 [ "$BAD" = 0 ] || finish "FAIL seams=$SEAMS tasks=$TASKS"

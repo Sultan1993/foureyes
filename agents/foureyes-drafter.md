@@ -203,9 +203,10 @@ Task rules:
   `deletes` plus the new path in `files`, so the old path stands in both. The
   runner removes those paths after the implementer answers; an implementer
   cannot delete. A task whose files are all in `deletes` gets no implementer.
-- **Implementers run nothing.** They have no shell: the runner runs each task's
-  `Verify` after the files are written. No criterion may need the implementer to
-  run a command, install something or generate a file with a tool, and a
+- **Implementers run only their own Verify.** They may run its commands to check
+  their work and nothing else; the runner then runs each task's `Verify` itself,
+  and only that result counts. No criterion may need the implementer to run any
+  other command, install something or generate a file with a tool, and a
   `Verify` must leave the worktree as it found it.
 - Every `files` entry is one file, relative to the repo root: no directory, no
   glob character, no `..`, nothing under `.git`, nothing git-ignored.

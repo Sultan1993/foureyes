@@ -183,10 +183,13 @@ test('writerArgs follows the smoke record; read calls resume-capable, JSON, and 
   assert.equal(a[a.indexOf('--tools') + 1], tools);
   const allowed = a.slice(a.indexOf('--allowedTools') + 1, a.indexOf('--permission-mode'));
   assert.deepEqual(allowed, ['Read', 'Grep', 'Glob', 'WebSearch', 'Edit(/src/x.js)', 'Edit(/y.md)']);
-  assert.ok(!a.some((x) => /Bash/.test(x)) && !a.includes('--no-session-persistence'));
+  assert.ok(!a.slice(a.indexOf('--tools'), a.indexOf('--permission-mode')).some((x) => /Bash/.test(x)) && !a.includes('--no-session-persistence'), 'no shell without a Verify');
   assert.deepEqual(a.slice(a.indexOf('--output-format'), a.indexOf('--output-format') + 2), ['--output-format', 'json']);
   assert.deepEqual(a.slice(-2), ['--resume', 'sid']);
   assert.ok(a[a.indexOf('--system-prompt') + 1].includes(wt));
+  const wv = m.writerArgs('foureyes-implementer', 'sonnet', wt, ['x.js'], { verify: "node '/p/run-verify.mjs' '/r' 1" });
+  assert.equal(wv[wv.indexOf('--tools') + 1], `${tools},Bash`);
+  assert.deepEqual(wv.slice(wv.indexOf('--allowedTools') + 1, wv.indexOf('--permission-mode')).slice(-2), ['Edit(/x.js)', "Bash(node '/p/run-verify.mjs' '/r' 1)"]);
 
   const dir = tmp();
   writeFileSync(join(dir, 'h.mjs'), `import { readFileSync } from 'node:fs';
@@ -507,4 +510,36 @@ test('a repo whose default is trunk (no main, master or origin) is never committ
   assert.equal(c.state.branch, 'foureyes/demo');
   assert.equal(sh(wt, 'branch', '--show-current'), 'foureyes/demo');
   c.close();
+});
+
+test('run-verify.mjs runs a task\'s Verify under the repo\'s verify.lock, after the user\'s hooks, and prints the tail', async () => {
+  const wt = repo();
+  const runDir = join(tmp(), 'run');
+  mkdirSync(runDir, { recursive: true });
+  writeFileSync(join(runDir, 'run.json'), JSON.stringify({ worktree: wt, opts: {} }));
+  writeFileSync(join(runDir, 'task-1.verify-command'), 'diff <(printf a) <(printf a) && seq 1 100; exit 3');
+  const script = fileURLToPath(new URL('./run-verify.mjs', import.meta.url));
+  const go = (env = {}) => new Promise((done) => { const p = spawn(process.execPath, [script, runDir, '1'], { cwd: wt, env: { ...process.env, SHELL: '/bin/sh', ...env } }); let out = ''; p.stdout.on('data', (d) => { out += d; }); p.on('close', (code) => done({ code, out })); });
+  const lock = m.repoDirs(wt, process.env).verifyLock;
+  const token = m.takeLock(lock, { pid: process.pid, pgid: null });
+  const t0 = Date.now();
+  const waiting = go();
+  setTimeout(() => m.releaseLock(lock, token), 700);
+  const r = await waiting;
+  assert.ok(Date.now() - t0 >= 700, 'it waited for the held lock');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /^Exit code: 3\nFull output: .*task-1\.own-verify\.txt\nLast 80 lines:\n21\n/);
+  assert.ok(!existsSync(lock), 'the lock is released');
+  const cfg = tmp();
+  writeFileSync(join(cfg, 'settings.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'exit 2' }] }] } }));
+  const refused = await go({ CLAUDE_CONFIG_DIR: cfg });
+  assert.equal(refused.code, 126);
+  assert.match(refused.out, /^Not run: a PreToolUse hook/);
+  writeFileSync(join(runDir, 'task-1.verify-command'), 'sleep 30');
+  const killed = spawn(process.execPath, [script, runDir, '1'], { cwd: wt, env: process.env });
+  for (let i = 0; i < 50 && !existsSync(lock); i += 1) await new Promise((res) => setTimeout(res, 100));
+  assert.ok(existsSync(lock), 'the check holds the lock');
+  killed.kill('SIGTERM');
+  await new Promise((res) => killed.on('close', res));
+  assert.ok(!existsSync(lock), 'a SIGTERM frees the lock');
 });

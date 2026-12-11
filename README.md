@@ -231,8 +231,8 @@ to be honest and can still wander or be wrong, so the design guards against
 mistakes, not against a hostile brief.
 
 - **Verify commands run as written.** They execute your checkout's code, and
-  whatever `builder` or another wrapper runs while syncing, repository hooks such
-  as a `pre-push` hook included. A bot that accepts briefs from other people needs its
+  whatever a wrapper they call runs, repository hooks such as a `pre-push` hook
+  included. A bot that accepts briefs from other people needs its
   own sandbox around the runner.
 - **Your Bash hooks still apply.** Every Verify, gate, barrier and final-pass command
   is first put to the `PreToolUse` hooks in your user settings
@@ -241,6 +241,11 @@ mistakes, not against a hostile brief.
   never runs; when a task's Verify or the barrier is refused, the run stops before any
   writer starts (`verify-refused`). Commands run in your shell when it is bash or zsh,
   otherwise bash, never POSIX `sh`.
+- **Implementers may run their own Verify.** An implementer's Bash allows one
+  command: its task's Verify through `run-verify.mjs`, which checks your hooks and
+  takes the same one-check-at-a-time lock as the runner, so implementers never
+  build in parallel in one checkout. It can build, read the error and fix before it
+  answers. The runner still runs Verify itself, and only that result counts.
 - **Runner-owned git runs no hooks** (`core.hooksPath=/dev/null`, literal
   pathspecs), and every commit is limited to the files its task lists. Models never
   run git.
@@ -253,8 +258,8 @@ mistakes, not against a hostile brief.
   reviews see it in the diff; `--serial` makes the check exact per task.
 - **Stray detection** does not see git-ignored paths, or changes to files that were
   already untracked when the run started. Neither can enter a commit.
-- **Remote builders.** A check forwarded to a remote builder runs on that copy, so
-  files it generates are not seen locally.
+- **Checks run elsewhere.** A check that forwards itself to another machine runs on
+  that copy, so files it generates are not seen locally.
 - **Round budgets end reviews.** What is still open after Codex's last round is
   listed in the report and does not change the exit status.
 - **The runner never pushes, merges or opens a pull request.**

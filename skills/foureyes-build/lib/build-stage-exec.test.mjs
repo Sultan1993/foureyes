@@ -36,7 +36,7 @@ export async function claude(call) {
   const key = kind + (/Task (\d+)/.exec(head)?.[1] ?? '');
   const i = seen().filter((s) => s.key === key && s.ev === 'start').length;
   const step = (script[key] ?? [])[i] ?? {};
-  appendFileSync(seenFile, JSON.stringify({ key, i, ev: 'start', t: Date.now(), model: arg('--model'), resume: arg('--resume'), tools: arg('--tools'), stdin: call.stdin }) + '\n');
+  appendFileSync(seenFile, JSON.stringify({ key, i, ev: 'start', t: Date.now(), model: arg('--model'), resume: arg('--resume'), tools: arg('--tools'), bash: call.argv.filter((a) => a.startsWith('Bash(')), stdin: call.stdin }) + '\n');
   await new Promise((r) => setTimeout(r, step.delayMs ?? 0));
   appendFileSync(seenFile, JSON.stringify({ key, i, ev: 'end', t: Date.now() }) + '\n');
   const out = step.out ?? (kind === 'review' ? { spec: 'pass', quality: 'approved', findings: [], ac: [{ criterion: 'c' + /Task (\d+)/.exec(head)[1], proven: true, evidence: 'e' }] } : kind === 'gate' ? { ac: [] } : { status: 'DONE', summary: 'did it', concerns: [], needs: '' });
@@ -119,7 +119,7 @@ test('a two-task wave: writers overlap, Verify waits for both and runs one at a 
   assert.ok(v1e <= v2s || v2e <= v1s, 'Verify commands do not overlap');
   assert.equal(fx.calls('write1')[0].model, 'opus');
   assert.equal(fx.calls('write2')[0].model, 'sonnet');
-  assert.ok(!fx.calls('write1')[0].tools.includes('Bash') && fx.calls('review1')[0].tools.includes('Bash'));
+  assert.ok(fx.calls('write1')[0].tools.endsWith(',Bash') && fx.calls('review1')[0].tools.includes('Bash'));
   assert.deepEqual([fx.state(1), fx.state(2)], ['completed', 'completed']);
   fx.ctx.close();
 });
@@ -196,10 +196,17 @@ test('a failing Verify gets at most 2 fix turns with the exit code, the last 80 
   assert.equal(await m.execPhase(fx.ctx), 'continue');
   const fixes = fx.calls('fix1');
   assert.equal(fixes.length, 2);
+  for (const c of [...fx.calls('write1'), ...fixes]) {
+    assert.match(c.tools, /,Bash$/, 'the implementer may run its own Verify');
+    assert.equal(c.bash.length, 1);
+    const cmd = /^Bash\((node '.*run-verify\.mjs' '.*' 1)\)$/.exec(c.bash[0])?.[1];
+    assert.ok(cmd && c.stdin.includes(`Run your Verify with exactly this command: \`${cmd}\``), 'one exact command, named in the assignment');
+  }
+  assert.equal(fx.runFile('task-1.verify-command'), 'seq 1 100; exit 3');
   for (const f of fixes) {
     assert.ok(f.stdin.includes('Exit code: 3'));
     assert.ok(f.stdin.includes(join(fx.ctx.runDir, 'task-1.verify.txt')));
-    assert.ok(f.stdin.includes('\n21\n') && f.stdin.endsWith('\n100\n\nFix the cause in your own files, then answer in the same JSON as before.'));
+    assert.ok(f.stdin.includes('\n21\n') && /\n100\n\nRun your Verify with exactly this command: `[^`]+`\n\nFix the cause in your own files, then answer in the same JSON as before\.$/.test(f.stdin));
     assert.ok(!f.stdin.includes('\n20\n'), 'only the last 80 lines');
     assert.match(f.resume, /^fake-session-/, 'the fix turn resumes the task session');
   }
@@ -541,9 +548,9 @@ test('BLOCKED is re-dispatched once one tier up; no change fails; dependants are
 test('a Verify the user\'s hooks refuse stops the run before any writer is called', async () => {
   const cfg = tmp();
   writeFileSync(join(cfg, 'settings.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command',
-    command: `grep -q gradlew && echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"use builder"}}' || true` }] }] } }));
+    command: `grep -q gradlew && echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"not on this machine"}}' || true` }] }] } }));
   const fx = fixture(() => ({ tasks: [{ files: ['a1.txt'], verify: 'true' }, { files: ['a2.txt'], verify: './gradlew test' }], env: { CLAUDE_CONFIG_DIR: cfg } }));
-  await assert.rejects(m.execPhase(fx.ctx), (e) => e instanceof BuildError && e.reason === 'verify-refused' && /\.\/gradlew test.*use builder/.test(e.message) && !/`true`/.test(e.message));
+  await assert.rejects(m.execPhase(fx.ctx), (e) => e instanceof BuildError && e.reason === 'verify-refused' && /\.\/gradlew test.*not on this machine/.test(e.message) && !/`true`/.test(e.message));
   assert.equal(fx.calls('write1').length + fx.calls('write2').length, 0, 'no writer ran');
   assert.ok(!fx.has('a1.txt'));
   fx.ctx.close();

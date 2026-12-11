@@ -4,12 +4,22 @@
 // A task is numbered by its 0-based id in run.json and in commit trailers; run-dir file names use id + 1.
 import { existsSync, readFileSync, writeFileSync, rmSync, statSync, chmodSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { PARALLEL } from '../../foureyes-review/lib/review-run.mjs';
 import { parseTasks, normalizePath } from './plan-viz.mjs';
 import {
   FIX_ROUNDS, REVIEW_ROUNDS, TIER, resolveModel, schedule, composeBrief, strayPaths, stepsDone, okImplementer, okReview, reviewPassed, okGate,
 } from './build-exec.mjs';
 import { BuildError, EXIT } from './build-core.mjs';
+
+// The one command an implementer may run: its own task's Verify through run-verify.mjs (same lock, hooks and shell).
+const RUN_VERIFY = fileURLToPath(new URL('./run-verify.mjs', import.meta.url));
+const q = (x) => `'${String(x).replace(/'/g, `'\\''`)}'`;
+function ownVerify(ctx, t) {
+  ctx.write(`task-${t.n}.verify-command`, t.verify);
+  const cmd = `node ${q(RUN_VERIFY)} ${q(ctx.runDir)} ${t.n}`;
+  return { cmd, line: `Run your Verify with exactly this command: \`${cmd}\`` };
+}
 
 // Decided by the smoke record (docs/foureyes/specs/2026-12-10-build-v2-smoke.md): RESUME: ok.
 const RESUME = true;
@@ -158,9 +168,10 @@ async function write(ctx, r, cold) {
   const { t } = r;
   ctx.write(`task-${t.n}.brief.md`, r.brief);
   if (t.files.every((f) => t.deletes.includes(f))) { entry(ctx, t).summary = 'The task only deletes files; the runner removed them.'; return; }
+  const own = ownVerify(ctx, t);
   const call = (role, note) => ctx.writeCall({
-    stage: 'waves', role, task: t.id, ...r.who, files: t.files, validate: okImplementer,
-    input: `# Your assignment: Task ${t.n} only\n\n${r.brief}${note ? `\n\nNote: ${note}` : ''}`,
+    stage: 'waves', role, task: t.id, ...r.who, files: t.files, verify: own.cmd, validate: okImplementer,
+    input: `# Your assignment: Task ${t.n} only\n\n${r.brief}\n\n${own.line}${note ? `\n\nNote: ${note}` : ''}`,
   });
   let w = await call('implementer', cold && 'an earlier, interrupted attempt may have left partial work in your files. Read them as they are before you write.');
   if (!went(w) && !ctx.stopping()) {
@@ -175,9 +186,10 @@ async function write(ctx, r, cold) {
 async function fixTurn(ctx, r, problem) {
   const { t } = r;
   const session = RESUME ? entry(ctx, t).session : null;
-  const text = `# Fix turn: Task ${t.n}\n\n${problem}\n\nFix the cause in your own files, then answer in the same JSON as before.`;
+  const own = ownVerify(ctx, t);
+  const text = `# Fix turn: Task ${t.n}\n\n${problem}\n\n${own.line}\n\nFix the cause in your own files, then answer in the same JSON as before.`;
   took(ctx, r, await ctx.writeCall({
-    stage: 'waves', role: 'fix', task: t.id, ...r.who, files: t.files, session, validate: okImplementer,
+    stage: 'waves', role: 'fix', task: t.id, ...r.who, files: t.files, verify: own.cmd, session, validate: okImplementer,
     input: session ? text : `${text}\n\nThis is a new session and your earlier attempt is in the tree. The assignment was:\n\n${r.brief}`,
   }));
 }

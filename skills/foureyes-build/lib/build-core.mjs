@@ -34,8 +34,10 @@ export function writerArgs(agent, model, worktree, files, opts = {}) {
   // The real path in the prompt is what lets `resume` find a leftover call by its command line.
   return ['-p', '--system-prompt', `${body}\n\nWorking tree: ${realpathSync(worktree)}`, '--model', model,
     ...(effort ? ['--effort', effort] : []),
-    '--setting-sources', 'user', '--strict-mcp-config', '--tools', WRITER_TOOLS,
+    '--setting-sources', 'user', '--strict-mcp-config', '--tools', opts.verify ? `${WRITER_TOOLS},Bash` : WRITER_TOOLS,
     '--allowedTools', 'Read', 'Grep', 'Glob', 'WebSearch', ...files.map((f) => editRule(normalizePath(f))),
+    // An implementer runs its own Verify only through run-verify.mjs, by this one exact command.
+    ...(opts.verify ? [`Bash(${opts.verify})`] : []),
     '--permission-mode', 'dontAsk', '--output-format', 'json',
     ...(opts.resume ? ['--resume', opts.resume] : [])];
 }
@@ -177,6 +179,58 @@ export function hookRefusal(command, cwd, env) {
 // `diff <(…) <(…)`), else bash; never POSIX sh.
 const checkShell = (env) => (/(^|\/)(bash|zsh)$/.test(env.SHELL ?? '') ? env.SHELL : '/bin/bash');
 
+// ---- one check under the repo's verify.lock ----
+// One check at a time per repo, across processes: the runner's Verify and an implementer's own (run-verify.mjs).
+// Output streams redacted into outPath. watch() runs once the lock is held and returns what to call when the
+// check ends; its answer comes back as `seen`. Resolves null when stopping() turns true before the lock is free.
+const held = new Map(); // lock path → token, for checks in progress in this process
+// For a process killed from outside: stop its checks and free their locks, so nobody has to take over a dead holder.
+export function abandonChecks() { killLive(); for (const [path, token] of held) releaseLock(path, token); held.clear(); }
+export async function lockedCheck({ command, cwd, env, lock, outPath, timeoutMs, stopping = () => false, watch = () => () => null }) {
+  const killDead = (held) => { try { const g = JSON.parse(held).pgid; if (g) process.kill(-g, 'SIGKILL'); } catch { /* group already gone */ } };
+  let token;
+  while (!(token = takeLock(lock, { pid: process.pid, pgid: null }, killDead))) {
+    if (stopping()) return null;
+    await sleep(100);
+  }
+  held.set(lock, token);
+  try {
+    const after = watch();
+    mkdirSync(dirname(outPath), { recursive: true });
+    const fd = openSync(outPath, 'w');
+    let timedOut = false;
+    // Redacted as it streams: a runner killed mid-check leaves no raw token on disk. The tail that could still
+    // grow into a token is held back until the next chunk or the end.
+    const sink = () => {
+      let carry = '';
+      return {
+        push(d, final) {
+          const all = carry + d;
+          const cut = final ? all.length : all.length - (/(?:s|sk|sk-|sk-a|sk-an|sk-ant-?[\w-]*)$/.exec(all)?.[0].length ?? 0);
+          carry = all.slice(cut);
+          if (cut) writeSync(fd, redact(all.slice(0, cut)));
+        },
+      };
+    };
+    const code = await new Promise((done) => {
+      let p; let c;
+      const outs = [sink(), sink()];
+      try { p = spawn(checkShell(env), ['-c', command], { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }); } catch { done(127); return; }
+      live.add(p);
+      rewriteLock(lock, { pid: process.pid, pgid: p.pid }, token);
+      const timer = setTimeout(() => { timedOut = true; killGroup(p, 'SIGKILL'); }, typeof timeoutMs === 'function' ? timeoutMs() : timeoutMs);
+      [p.stdout, p.stderr].forEach((s, i) => s.setEncoding('utf8').on('data', (d) => outs[i].push(d)));
+      p.on('error', () => { clearTimeout(timer); live.delete(p); done(127); });
+      p.on('exit', (cd, sig) => { clearTimeout(timer); live.delete(p); killGroup(p, 'SIGKILL'); c = timedOut ? 124 : cd ?? 128 + (sig ? 1 : 0); });
+      p.on('close', () => { outs.forEach((o) => o.push('', true)); done(c ?? 127); });
+    });
+    if (timedOut) writeSync(fd, '\n[foureyes: the check timed out and was killed]\n');
+    closeSync(fd);
+    const text = readFileSync(outPath, 'utf8');
+    return { code, tail: text.trimEnd().split('\n').slice(-80).join('\n'), timedOut, seen: after() };
+  } finally { held.delete(lock); releaseLock(lock, token); }
+}
+
 // ---- git, outside any Ctx ----
 // A git hook or alias exports these; left in place they redirect every git of the run to the caller's repo.
 const GIT_LOCATION_VARS = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
@@ -301,8 +355,8 @@ function makeCtx({ state, runDir, opts, env, runLock, runToken, verifyLock }) {
     return r?.value ?? null;
   };
 
-  ctx.writeCall = async ({ stage, role, task, agent, model, files, input, validate, session }) => {
-    const args = writerArgs(agent, model, state.worktree, files, { resume: session });
+  ctx.writeCall = async ({ stage, role, task, agent, model, files, input, validate, session, verify }) => {
+    const args = writerArgs(agent, model, state.worktree, files, { resume: session, verify });
     const r = await tries({ stage, role, task, family: 'claude', model }, () => runProcess('claude', args, input, { cwd: state.worktree, env: claudeEnv(env), timeoutMs: within(CALL_TIMEOUT_MS) }), answer(validate));
     return r ? { value: r.value, session: r.session ?? session ?? null } : null;
   };
@@ -331,66 +385,29 @@ function makeCtx({ state, runDir, opts, env, runLock, runToken, verifyLock }) {
       writeFileSync(outPath, `${tail}\n`);
       return { code: 126, tail, dirtied: false, sha: headNow(), refused: true };
     }
-    const killDead = (held) => { try { const g = JSON.parse(held).pgid; if (g) process.kill(-g, 'SIGKILL'); } catch { /* group already gone */ } };
-    let token;
-    while (!(token = takeLock(lock, { pid: process.pid, pgid: null }, killDead))) {
-      if (ctx.stopping()) return { code: -1, tail: 'stopped before the check started', dirtied: false, sha: headNow() };
-      await sleep(100);
-    }
-    try {
-      const snap = () => statusEntries(git(['status', '--porcelain', '-z', '--untracked-files=all']).out)
-        .filter((e) => !allowed.some((a) => under(e.path, a)))
-        .map((e) => {
-          let h = 'gone';
-          try { h = createHash('sha1').update(readFileSync(join(state.worktree, e.path))).digest('hex'); } catch { /* removed or a directory */ }
-          let mode = '';
-          try { mode = (statSync(join(state.worktree, e.path)).mode & 0o777).toString(8); } catch { /* removed */ }
-          return `${e.xy} ${e.path} ${h} ${mode}`;
-        }).join('\n');
-      const before = snap();
-      const sha = headNow();
-      mkdirSync(dirname(outPath), { recursive: true });
-      const fd = openSync(outPath, 'w');
-      let timedOut = false;
-      // Redacted as it streams: a runner killed mid-check leaves no raw token on disk. The tail that could still
-      // grow into a token is held back until the next chunk or the end.
-      const sink = () => {
-        let carry = '';
-        return {
-          push(d, final) {
-            const all = carry + d;
-            const cut = final ? all.length : all.length - (/(?:s|sk|sk-|sk-a|sk-an|sk-ant-?[\w-]*)$/.exec(all)?.[0].length ?? 0);
-            carry = all.slice(cut);
-            if (cut) writeSync(fd, redact(all.slice(0, cut)));
-          },
-        };
-      };
-      const code = await new Promise((done) => {
-        let p; let c;
-        const outs = [sink(), sink()];
-        try { p = spawn(checkShell(env), ['-c', command], { cwd: state.worktree, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }); } catch { done(127); return; }
-        live.add(p);
-        rewriteLock(lock, { pid: process.pid, pgid: p.pid }, token);
-        const timer = setTimeout(() => { timedOut = true; killGroup(p, 'SIGKILL'); },
-          within(opts.verifyTimeoutMin ? opts.verifyTimeoutMin * 60e3 : VERIFY_TIMEOUT_MS));
-        [p.stdout, p.stderr].forEach((s, i) => s.setEncoding('utf8').on('data', (d) => outs[i].push(d)));
-        p.on('error', () => { clearTimeout(timer); live.delete(p); done(127); });
-        p.on('exit', (cd, sig) => { clearTimeout(timer); live.delete(p); killGroup(p, 'SIGKILL'); c = timedOut ? 124 : cd ?? 128 + (sig ? 1 : 0); });
-        p.on('close', () => { outs.forEach((o) => o.push('', true)); done(c ?? 127); });
-      });
-      if (timedOut) writeSync(fd, '\n[foureyes: the check timed out and was killed]\n');
-      closeSync(fd);
-      const text = readFileSync(outPath, 'utf8');
-      const tail = text.trimEnd().split('\n').slice(-80).join('\n');
-      return { code, tail, dirtied: snap() !== before, sha, timedOut };
-    } finally { releaseLock(lock, token); }
+    const snap = () => statusEntries(git(['status', '--porcelain', '-z', '--untracked-files=all']).out)
+      .filter((e) => !allowed.some((a) => under(e.path, a)))
+      .map((e) => {
+        let h = 'gone';
+        try { h = createHash('sha1').update(readFileSync(join(state.worktree, e.path))).digest('hex'); } catch { /* removed or a directory */ }
+        let mode = '';
+        try { mode = (statSync(join(state.worktree, e.path)).mode & 0o777).toString(8); } catch { /* removed */ }
+        return `${e.xy} ${e.path} ${h} ${mode}`;
+      }).join('\n');
+    const r = await lockedCheck({
+      command, cwd: state.worktree, env, lock, outPath, stopping: ctx.stopping,
+      timeoutMs: () => within(opts.verifyTimeoutMin ? opts.verifyTimeoutMin * 60e3 : VERIFY_TIMEOUT_MS),
+      watch: () => { const before = snap(); const sha = headNow(); return () => ({ dirtied: snap() !== before, sha }); },
+    });
+    if (!r) return { code: -1, tail: 'stopped before the check started', dirtied: false, sha: headNow() };
+    return { code: r.code, tail: r.tail, ...r.seen, timedOut: r.timedOut };
   };
 
   return ctx;
 }
 
 // ---- opening, workspace, branch ----
-function repoDirs(worktree, env) {
+export function repoDirs(worktree, env) {
   const a = plainGit(worktree, ['rev-parse', '--absolute-git-dir'], env);
   if (a.code !== 0) throw new BuildError('not-a-repo', worktree);
   const c = plainGit(worktree, ['rev-parse', '--git-common-dir'], env);
