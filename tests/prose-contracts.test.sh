@@ -634,8 +634,8 @@ check "15e README states the trust model and the documented limits" \
 
 check "15f README says Verify obeys the user's Bash hooks and never runs in POSIX sh" \
   'has "$RM" "Your Bash hooks still apply" && has "$RM" "verify-refused" && has "$RM" "never POSIX .sh."'
-check "15g implementers may run exactly their own Verify; the runner's run still decides" \
-  'has "$RM" "Implementers may run their own Verify" && has "$ROOT/agents/foureyes-implementer.md" "you also have Bash, and it runs only that" && has "$ROOT/agents/foureyes-implementer.md" "runner checks the worktree, runs Verify itself"'
+check "15g implementers may run only their own Verify, through the runner's lock; the runner's run still decides" \
+  'has "$RM" "Implementers may run their own Verify" && has "$RM" "same one-check-at-a-time lock" && has "$ROOT/agents/foureyes-implementer.md" "you also have Bash" && has "$ROOT/agents/foureyes-implementer.md" "runs Verify itself and commits your files" && has "$ROOT/skills/foureyes-build/lib/run-verify.mjs" "lockedCheck"'
 # Owner, 2026-12-11: foureyes is machine-agnostic; it never names the owner's build machines or wrappers.
 check "15h no file names a particular machine or build wrapper" \
   '! git -C "$ROOT" grep -qiwE "builder|builders|M2_HOST|ssh m[24]|/Users/[a-z]+" -- . ":!docs/foureyes" ":!CHANGELOG.md" ":!tests/prose-contracts.test.sh"'

@@ -28,21 +28,6 @@ export class BuildError extends Error {
   }
 }
 
-// The commands an implementer may run to try its own task's Verify: a prefix rule for the leading words of each
-// part, since Claude Code checks every part of a compound command (and of a $(...)) on its own.
-export function verifyRules(command) {
-  const parts = []; let cur = ''; let q = null;
-  for (let i = 0; i < command.length; i += 1) {
-    const c = command[i];
-    if (q) { if (c === q) q = null; cur += c; } else if (c === "'" || c === '"') { q = c; cur += c; } else if (c === '&' && command[i + 1] === '&') { parts.push(cur); cur = ''; i += 1; } else if (/[;|()`\n]/.test(c)) { parts.push(cur); cur = ''; } else cur += c;
-  }
-  parts.push(cur);
-  // The program may be a path (./gradlew), whose rule is the path alone; after a plain name, the words count
-  // while they read as subcommands (npm run).
-  const leads = parts.map((p) => { const w = []; for (const x of p.trim().split(/\s+/)) { if (w[0]?.includes('/') || !(w.length ? /^[A-Za-z_][\w.+-]*$/ : /^[\w./+][\w./+-]*$/).test(x)) break; w.push(x); } return w.join(' '); });
-  return [...new Set(leads.filter(Boolean))].map((l) => `Bash(${l}:*)`);
-}
-
 // ---- model arguments ----
 export function writerArgs(agent, model, worktree, files, opts = {}) {
   const { body, effort } = agentSpec(agent);
@@ -51,7 +36,8 @@ export function writerArgs(agent, model, worktree, files, opts = {}) {
     ...(effort ? ['--effort', effort] : []),
     '--setting-sources', 'user', '--strict-mcp-config', '--tools', opts.verify ? `${WRITER_TOOLS},Bash` : WRITER_TOOLS,
     '--allowedTools', 'Read', 'Grep', 'Glob', 'WebSearch', ...files.map((f) => editRule(normalizePath(f))),
-    ...(opts.verify ? [...verifyRules(opts.verify), 'Bash(tail:*)'] : []),
+    // An implementer runs its own Verify only through run-verify.mjs, by this one exact command.
+    ...(opts.verify ? [`Bash(${opts.verify})`] : []),
     '--permission-mode', 'dontAsk', '--output-format', 'json',
     ...(opts.resume ? ['--resume', opts.resume] : [])];
 }
@@ -192,6 +178,58 @@ export function hookRefusal(command, cwd, env) {
 // Checks run in the user's shell when it is bash or zsh (what a spec written against Claude's Bash tool assumes, e.g.
 // `diff <(…) <(…)`), else bash; never POSIX sh.
 const checkShell = (env) => (/(^|\/)(bash|zsh)$/.test(env.SHELL ?? '') ? env.SHELL : '/bin/bash');
+
+// ---- one check under the repo's verify.lock ----
+// One check at a time per repo, across processes: the runner's Verify and an implementer's own (run-verify.mjs).
+// Output streams redacted into outPath. watch() runs once the lock is held and returns what to call when the
+// check ends; its answer comes back as `seen`. Resolves null when stopping() turns true before the lock is free.
+const held = new Map(); // lock path → token, for checks in progress in this process
+// For a process killed from outside: stop its checks and free their locks, so nobody has to take over a dead holder.
+export function abandonChecks() { killLive(); for (const [path, token] of held) releaseLock(path, token); held.clear(); }
+export async function lockedCheck({ command, cwd, env, lock, outPath, timeoutMs, stopping = () => false, watch = () => () => null }) {
+  const killDead = (held) => { try { const g = JSON.parse(held).pgid; if (g) process.kill(-g, 'SIGKILL'); } catch { /* group already gone */ } };
+  let token;
+  while (!(token = takeLock(lock, { pid: process.pid, pgid: null }, killDead))) {
+    if (stopping()) return null;
+    await sleep(100);
+  }
+  held.set(lock, token);
+  try {
+    const after = watch();
+    mkdirSync(dirname(outPath), { recursive: true });
+    const fd = openSync(outPath, 'w');
+    let timedOut = false;
+    // Redacted as it streams: a runner killed mid-check leaves no raw token on disk. The tail that could still
+    // grow into a token is held back until the next chunk or the end.
+    const sink = () => {
+      let carry = '';
+      return {
+        push(d, final) {
+          const all = carry + d;
+          const cut = final ? all.length : all.length - (/(?:s|sk|sk-|sk-a|sk-an|sk-ant-?[\w-]*)$/.exec(all)?.[0].length ?? 0);
+          carry = all.slice(cut);
+          if (cut) writeSync(fd, redact(all.slice(0, cut)));
+        },
+      };
+    };
+    const code = await new Promise((done) => {
+      let p; let c;
+      const outs = [sink(), sink()];
+      try { p = spawn(checkShell(env), ['-c', command], { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }); } catch { done(127); return; }
+      live.add(p);
+      rewriteLock(lock, { pid: process.pid, pgid: p.pid }, token);
+      const timer = setTimeout(() => { timedOut = true; killGroup(p, 'SIGKILL'); }, typeof timeoutMs === 'function' ? timeoutMs() : timeoutMs);
+      [p.stdout, p.stderr].forEach((s, i) => s.setEncoding('utf8').on('data', (d) => outs[i].push(d)));
+      p.on('error', () => { clearTimeout(timer); live.delete(p); done(127); });
+      p.on('exit', (cd, sig) => { clearTimeout(timer); live.delete(p); killGroup(p, 'SIGKILL'); c = timedOut ? 124 : cd ?? 128 + (sig ? 1 : 0); });
+      p.on('close', () => { outs.forEach((o) => o.push('', true)); done(c ?? 127); });
+    });
+    if (timedOut) writeSync(fd, '\n[foureyes: the check timed out and was killed]\n');
+    closeSync(fd);
+    const text = readFileSync(outPath, 'utf8');
+    return { code, tail: text.trimEnd().split('\n').slice(-80).join('\n'), timedOut, seen: after() };
+  } finally { held.delete(lock); releaseLock(lock, token); }
+}
 
 // ---- git, outside any Ctx ----
 // A git hook or alias exports these; left in place they redirect every git of the run to the caller's repo.
@@ -347,66 +385,29 @@ function makeCtx({ state, runDir, opts, env, runLock, runToken, verifyLock }) {
       writeFileSync(outPath, `${tail}\n`);
       return { code: 126, tail, dirtied: false, sha: headNow(), refused: true };
     }
-    const killDead = (held) => { try { const g = JSON.parse(held).pgid; if (g) process.kill(-g, 'SIGKILL'); } catch { /* group already gone */ } };
-    let token;
-    while (!(token = takeLock(lock, { pid: process.pid, pgid: null }, killDead))) {
-      if (ctx.stopping()) return { code: -1, tail: 'stopped before the check started', dirtied: false, sha: headNow() };
-      await sleep(100);
-    }
-    try {
-      const snap = () => statusEntries(git(['status', '--porcelain', '-z', '--untracked-files=all']).out)
-        .filter((e) => !allowed.some((a) => under(e.path, a)))
-        .map((e) => {
-          let h = 'gone';
-          try { h = createHash('sha1').update(readFileSync(join(state.worktree, e.path))).digest('hex'); } catch { /* removed or a directory */ }
-          let mode = '';
-          try { mode = (statSync(join(state.worktree, e.path)).mode & 0o777).toString(8); } catch { /* removed */ }
-          return `${e.xy} ${e.path} ${h} ${mode}`;
-        }).join('\n');
-      const before = snap();
-      const sha = headNow();
-      mkdirSync(dirname(outPath), { recursive: true });
-      const fd = openSync(outPath, 'w');
-      let timedOut = false;
-      // Redacted as it streams: a runner killed mid-check leaves no raw token on disk. The tail that could still
-      // grow into a token is held back until the next chunk or the end.
-      const sink = () => {
-        let carry = '';
-        return {
-          push(d, final) {
-            const all = carry + d;
-            const cut = final ? all.length : all.length - (/(?:s|sk|sk-|sk-a|sk-an|sk-ant-?[\w-]*)$/.exec(all)?.[0].length ?? 0);
-            carry = all.slice(cut);
-            if (cut) writeSync(fd, redact(all.slice(0, cut)));
-          },
-        };
-      };
-      const code = await new Promise((done) => {
-        let p; let c;
-        const outs = [sink(), sink()];
-        try { p = spawn(checkShell(env), ['-c', command], { cwd: state.worktree, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }); } catch { done(127); return; }
-        live.add(p);
-        rewriteLock(lock, { pid: process.pid, pgid: p.pid }, token);
-        const timer = setTimeout(() => { timedOut = true; killGroup(p, 'SIGKILL'); },
-          within(opts.verifyTimeoutMin ? opts.verifyTimeoutMin * 60e3 : VERIFY_TIMEOUT_MS));
-        [p.stdout, p.stderr].forEach((s, i) => s.setEncoding('utf8').on('data', (d) => outs[i].push(d)));
-        p.on('error', () => { clearTimeout(timer); live.delete(p); done(127); });
-        p.on('exit', (cd, sig) => { clearTimeout(timer); live.delete(p); killGroup(p, 'SIGKILL'); c = timedOut ? 124 : cd ?? 128 + (sig ? 1 : 0); });
-        p.on('close', () => { outs.forEach((o) => o.push('', true)); done(c ?? 127); });
-      });
-      if (timedOut) writeSync(fd, '\n[foureyes: the check timed out and was killed]\n');
-      closeSync(fd);
-      const text = readFileSync(outPath, 'utf8');
-      const tail = text.trimEnd().split('\n').slice(-80).join('\n');
-      return { code, tail, dirtied: snap() !== before, sha, timedOut };
-    } finally { releaseLock(lock, token); }
+    const snap = () => statusEntries(git(['status', '--porcelain', '-z', '--untracked-files=all']).out)
+      .filter((e) => !allowed.some((a) => under(e.path, a)))
+      .map((e) => {
+        let h = 'gone';
+        try { h = createHash('sha1').update(readFileSync(join(state.worktree, e.path))).digest('hex'); } catch { /* removed or a directory */ }
+        let mode = '';
+        try { mode = (statSync(join(state.worktree, e.path)).mode & 0o777).toString(8); } catch { /* removed */ }
+        return `${e.xy} ${e.path} ${h} ${mode}`;
+      }).join('\n');
+    const r = await lockedCheck({
+      command, cwd: state.worktree, env, lock, outPath, stopping: ctx.stopping,
+      timeoutMs: () => within(opts.verifyTimeoutMin ? opts.verifyTimeoutMin * 60e3 : VERIFY_TIMEOUT_MS),
+      watch: () => { const before = snap(); const sha = headNow(); return () => ({ dirtied: snap() !== before, sha }); },
+    });
+    if (!r) return { code: -1, tail: 'stopped before the check started', dirtied: false, sha: headNow() };
+    return { code: r.code, tail: r.tail, ...r.seen, timedOut: r.timedOut };
   };
 
   return ctx;
 }
 
 // ---- opening, workspace, branch ----
-function repoDirs(worktree, env) {
+export function repoDirs(worktree, env) {
   const a = plainGit(worktree, ['rev-parse', '--absolute-git-dir'], env);
   if (a.code !== 0) throw new BuildError('not-a-repo', worktree);
   const c = plainGit(worktree, ['rev-parse', '--git-common-dir'], env);

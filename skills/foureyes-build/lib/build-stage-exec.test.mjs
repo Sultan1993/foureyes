@@ -198,12 +198,15 @@ test('a failing Verify gets at most 2 fix turns with the exit code, the last 80 
   assert.equal(fixes.length, 2);
   for (const c of [...fx.calls('write1'), ...fixes]) {
     assert.match(c.tools, /,Bash$/, 'the implementer may run its own Verify');
-    assert.deepEqual(c.bash, ['Bash(seq:*)', 'Bash(exit:*)', 'Bash(tail:*)']);
+    assert.equal(c.bash.length, 1);
+    const cmd = /^Bash\((node '.*run-verify\.mjs' '.*' 1)\)$/.exec(c.bash[0])?.[1];
+    assert.ok(cmd && c.stdin.includes(`Run your Verify with exactly this command: \`${cmd}\``), 'one exact command, named in the assignment');
   }
+  assert.equal(fx.runFile('task-1.verify-command'), 'seq 1 100; exit 3');
   for (const f of fixes) {
     assert.ok(f.stdin.includes('Exit code: 3'));
     assert.ok(f.stdin.includes(join(fx.ctx.runDir, 'task-1.verify.txt')));
-    assert.ok(f.stdin.includes('\n21\n') && f.stdin.endsWith('\n100\n\nFix the cause in your own files, then answer in the same JSON as before.'));
+    assert.ok(f.stdin.includes('\n21\n') && /\n100\n\nRun your Verify with exactly this command: `[^`]+`\n\nFix the cause in your own files, then answer in the same JSON as before\.$/.test(f.stdin));
     assert.ok(!f.stdin.includes('\n20\n'), 'only the last 80 lines');
     assert.match(f.resume, /^fake-session-/, 'the fix turn resumes the task session');
   }

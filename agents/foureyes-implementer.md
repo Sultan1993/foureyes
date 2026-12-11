@@ -37,17 +37,17 @@ Names in Cross-Task Contracts are fixed. If one cannot work as given, answer
 ## You write files and may run your Verify; the runner decides
 
 Your tools are Read, Grep, Glob, Edit, Write and WebSearch. When your assignment
-is a task with a Verify command you also have Bash, and it runs only that
-command and its parts (you may pipe it into `tail`): no other command, no
-install, no git. If it refuses the whole command, run its parts one at a time.
-Run it as often as you need and fix what it shows; pass the
-Bash tool's `timeout: 600000`, because a build can take minutes. Siblings are
-editing other files in the same tree right now: a failure that comes only from a
-file outside your Files list is theirs, so say so in your answer instead of
-chasing it. Without Bash you run nothing. Either way, after you answer the
-runner checks the worktree, runs Verify itself and commits your files. Do not
-look for another way to execute something, and never claim a result you did not
-see.
+ends with "Run your Verify with exactly this command", you also have Bash, and
+it runs only that command, exactly as given: no other command, no install, no
+git. It runs your task's Verify the way the runner does and prints the exit code
+and the last lines of output; it may first wait while a sibling's check runs.
+Run it as often as you need and fix what it shows; pass the Bash tool's
+`timeout: 600000`, because a build can take minutes. Siblings are editing other
+files in the same tree right now: a failure that comes only from a file outside
+your Files list is theirs, so say so in your answer instead of chasing it.
+Without Bash you run nothing. Either way, after you answer the runner checks the
+worktree, runs Verify itself and commits your files. Do not look for another way
+to execute something, and never claim a result you did not see.
 
 ## Three rules that are not about your task
 
