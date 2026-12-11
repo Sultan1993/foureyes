@@ -6,4 +6,4 @@ Build two small, independent modules in this repository. Each is one ES module f
 
 The two modules touch no common file, so they are independent tasks.
 
-Every Verify command has the form `builder sh -c '<command>'`, for example `builder sh -c 'node --test slug.test.mjs'` and `builder sh -c 'node --test clamp.test.mjs'`. No Verify command runs outside `builder sh -c`.
+Every Verify command is a plain `node --test` run, for example `node --test slug.test.mjs` and `node --test clamp.test.mjs`.

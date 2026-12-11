@@ -34,10 +34,12 @@ export function verifyRules(command) {
   const parts = []; let cur = ''; let q = null;
   for (let i = 0; i < command.length; i += 1) {
     const c = command[i];
-    if (q) { if (c === q) q = null; cur += c; } else if (c === "'" || c === '"') { q = c; cur += c; } else if (/[;|&()`\n]/.test(c)) { parts.push(cur); cur = ''; } else cur += c;
+    if (q) { if (c === q) q = null; cur += c; } else if (c === "'" || c === '"') { q = c; cur += c; } else if (c === '&' && command[i + 1] === '&') { parts.push(cur); cur = ''; i += 1; } else if (/[;|()`\n]/.test(c)) { parts.push(cur); cur = ''; } else cur += c;
   }
   parts.push(cur);
-  const leads = parts.map((p) => { const w = []; for (const x of p.trim().split(/\s+/)) { if (!/^[A-Za-z_][\w.+-]*$/.test(x)) break; w.push(x); } return w.join(' '); });
+  // The program may be a path (./gradlew), whose rule is the path alone; after a plain name, the words count
+  // while they read as subcommands (npm run).
+  const leads = parts.map((p) => { const w = []; for (const x of p.trim().split(/\s+/)) { if (w[0]?.includes('/') || !(w.length ? /^[A-Za-z_][\w.+-]*$/ : /^[\w./+][\w./+-]*$/).test(x)) break; w.push(x); } return w.join(' '); });
   return [...new Set(leads.filter(Boolean))].map((l) => `Bash(${l}:*)`);
 }
 

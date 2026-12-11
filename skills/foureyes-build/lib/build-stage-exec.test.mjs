@@ -545,9 +545,9 @@ test('BLOCKED is re-dispatched once one tier up; no change fails; dependants are
 test('a Verify the user\'s hooks refuse stops the run before any writer is called', async () => {
   const cfg = tmp();
   writeFileSync(join(cfg, 'settings.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command',
-    command: `grep -q gradlew && echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"use builder"}}' || true` }] }] } }));
+    command: `grep -q gradlew && echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"not on this machine"}}' || true` }] }] } }));
   const fx = fixture(() => ({ tasks: [{ files: ['a1.txt'], verify: 'true' }, { files: ['a2.txt'], verify: './gradlew test' }], env: { CLAUDE_CONFIG_DIR: cfg } }));
-  await assert.rejects(m.execPhase(fx.ctx), (e) => e instanceof BuildError && e.reason === 'verify-refused' && /\.\/gradlew test.*use builder/.test(e.message) && !/`true`/.test(e.message));
+  await assert.rejects(m.execPhase(fx.ctx), (e) => e instanceof BuildError && e.reason === 'verify-refused' && /\.\/gradlew test.*not on this machine/.test(e.message) && !/`true`/.test(e.message));
   assert.equal(fx.calls('write1').length + fx.calls('write2').length, 0, 'no writer ran');
   assert.ok(!fx.has('a1.txt'));
   fx.ctx.close();

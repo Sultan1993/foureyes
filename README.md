@@ -231,8 +231,8 @@ to be honest and can still wander or be wrong, so the design guards against
 mistakes, not against a hostile brief.
 
 - **Verify commands run as written.** They execute your checkout's code, and
-  whatever `builder` or another wrapper runs while syncing, repository hooks such
-  as a `pre-push` hook included. A bot that accepts briefs from other people needs its
+  whatever a wrapper they call runs, repository hooks such as a `pre-push` hook
+  included. A bot that accepts briefs from other people needs its
   own sandbox around the runner.
 - **Your Bash hooks still apply.** Every Verify, gate, barrier and final-pass command
   is first put to the `PreToolUse` hooks in your user settings
@@ -242,7 +242,7 @@ mistakes, not against a hostile brief.
   writer starts (`verify-refused`). Commands run in your shell when it is bash or zsh,
   otherwise bash, never POSIX `sh`.
 - **Implementers may run their own Verify.** An implementer's Bash allows the
-  leading words of each part of its task's Verify (`builder run`, `grep`, `test`…)
+  leading words of each part of its task's Verify (`npm test`, `grep`, `test`…)
   and `tail`, nothing else, so it can build, read the error and fix before it
   answers. That adds no reach: Verify already runs the code the implementer writes.
   Your hooks apply to it as to any Claude Bash call. The runner still runs Verify
@@ -259,8 +259,8 @@ mistakes, not against a hostile brief.
   reviews see it in the diff; `--serial` makes the check exact per task.
 - **Stray detection** does not see git-ignored paths, or changes to files that were
   already untracked when the run started. Neither can enter a commit.
-- **Remote builders.** A check forwarded to a remote builder runs on that copy, so
-  files it generates are not seen locally.
+- **Checks run elsewhere.** A check that forwards itself to another machine runs on
+  that copy, so files it generates are not seen locally.
 - **Round budgets end reviews.** What is still open after Codex's last round is
   listed in the report and does not change the exit status.
 - **The runner never pushes, merges or opens a pull request.**

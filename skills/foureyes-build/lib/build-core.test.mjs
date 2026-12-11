@@ -187,9 +187,9 @@ test('writerArgs follows the smoke record; read calls resume-capable, JSON, and 
   assert.deepEqual(a.slice(a.indexOf('--output-format'), a.indexOf('--output-format') + 2), ['--output-format', 'json']);
   assert.deepEqual(a.slice(-2), ['--resume', 'sid']);
   assert.ok(a[a.indexOf('--system-prompt') + 1].includes(wt));
-  const wv = m.writerArgs('foureyes-implementer', 'sonnet', wt, ['x.js'], { verify: "builder run ./gradlew :a:test --tests '*X*' && test 1 -eq 1" });
+  const wv = m.writerArgs('foureyes-implementer', 'sonnet', wt, ['x.js'], { verify: "./gradlew :a:test --tests '*X*' && test 1 -eq 1" });
   assert.equal(wv[wv.indexOf('--tools') + 1], `${tools},Bash`);
-  assert.deepEqual(wv.slice(wv.indexOf('--allowedTools') + 1, wv.indexOf('--permission-mode')).slice(-3), ['Bash(builder run:*)', 'Bash(test:*)', 'Bash(tail:*)']);
+  assert.deepEqual(wv.slice(wv.indexOf('--allowedTools') + 1, wv.indexOf('--permission-mode')).slice(-3), ['Bash(./gradlew:*)', 'Bash(test:*)', 'Bash(tail:*)']);
 
   const dir = tmp();
   writeFileSync(join(dir, 'h.mjs'), `import { readFileSync } from 'node:fs';
@@ -513,7 +513,8 @@ test('a repo whose default is trunk (no main, master or origin) is never committ
 });
 
 test('verifyRules: a prefix rule for the leading words of each part, quotes kept whole, nothing for an argument-led part', () => {
-  assert.deepEqual(m.verifyRules("builder run ./gradlew :x && test $(grep -c 'a;b|c' f.xml) -eq 1"), ['Bash(builder run:*)', 'Bash(test:*)', 'Bash(grep:*)']);
+  assert.deepEqual(m.verifyRules("npm run test:unit -- x && test $(grep -c 'a;b|c' f.xml) -eq 1"), ['Bash(npm run:*)', 'Bash(test:*)', 'Bash(grep:*)']);
   assert.deepEqual(m.verifyRules('npm test -- x 2>&1 | tail -5'), ['Bash(npm test:*)', 'Bash(tail:*)']);
   assert.deepEqual(m.verifyRules('FOO=1 make'), []);
+  assert.deepEqual(m.verifyRules('./gradlew test --tests X && ./scripts/check.sh a'), ['Bash(./gradlew:*)', 'Bash(./scripts/check.sh:*)']);
 });
