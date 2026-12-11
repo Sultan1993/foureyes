@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, realpa
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as m from './build-stage-exec.mjs';
-import { openRun, prepareWorkspace, ensureBranch } from './build-core.mjs';
+import { BuildError, openRun, prepareWorkspace, ensureBranch } from './build-core.mjs';
 import { deriveTasks } from './build-plan.mjs';
 import { makeFakes } from '../test/fakes.mjs';
 
@@ -70,7 +70,7 @@ const taskMd = (t, i) => {
 function fixture(build) {
   const dir = tmp();
   const marksFile = join(dir, 'marks.jsonl');
-  const { tasks, script = {}, opts = {}, files = {} } = build((label, ms = 0) => `'${process.execPath}' '${MARK}' '${marksFile}' ${label} ${ms}`);
+  const { tasks, script = {}, opts = {}, files = {}, env = {} } = build((label, ms = 0) => `'${process.execPath}' '${MARK}' '${marksFile}' ${label} ${ms}`);
   const wt = join(tmp(), 'wt');
   mkdirSync(join(wt, 'docs'), { recursive: true });
   sh(wt, 'init', '-q', '-b', 'main');
@@ -81,7 +81,7 @@ function fixture(build) {
   writeFileSync(join(dir, 'h.mjs'), HANDLERS);
   writeFileSync(join(dir, 'script.json'), JSON.stringify(script));
   const fk = makeFakes(dir, join(dir, 'h.mjs'));
-  const ctx = openRun({ worktree: wt, runDir: join(tmp(), 'run'), topic: 'demo', id: 'rid1', env: fk.env, ...opts });
+  const ctx = openRun({ worktree: wt, runDir: join(tmp(), 'run'), topic: 'demo', id: 'rid1', env: { ...fk.env, ...env }, ...opts });
   prepareWorkspace(ctx); ensureBranch(ctx);
   ctx.state.specPath = 'docs/spec.md';
   const calls = (key) => jsonl(join(dir, 'seen.jsonl')).filter((s) => s.key === key && s.ev === 'start');
@@ -535,5 +535,16 @@ test('BLOCKED is re-dispatched once one tier up; no change fails; dependants are
   for (const p of ['progress - 1', 'progress - 2']) assert.deepEqual(fx.pathsOf(p), ['docs/spec.md.tasks.json']);
   assert.deepEqual(JSON.parse(fx.read('docs/spec.md.tasks.json')).tasks.map((t) => t.status), ['completed', 'failed', 'failed', 'skipped', 'failed', 'skipped']);
   assert.equal(fx.status(), '');
+  fx.ctx.close();
+});
+
+test('a Verify the user\'s hooks refuse stops the run before any writer is called', async () => {
+  const cfg = tmp();
+  writeFileSync(join(cfg, 'settings.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command',
+    command: `grep -q gradlew && echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"use builder"}}' || true` }] }] } }));
+  const fx = fixture(() => ({ tasks: [{ files: ['a1.txt'], verify: 'true' }, { files: ['a2.txt'], verify: './gradlew test' }], env: { CLAUDE_CONFIG_DIR: cfg } }));
+  await assert.rejects(m.execPhase(fx.ctx), (e) => e instanceof BuildError && e.reason === 'verify-refused' && /\.\/gradlew test.*use builder/.test(e.message) && !/`true`/.test(e.message));
+  assert.equal(fx.calls('write1').length + fx.calls('write2').length, 0, 'no writer ran');
+  assert.ok(!fx.has('a1.txt'));
   fx.ctx.close();
 });
