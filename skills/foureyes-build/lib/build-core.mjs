@@ -150,6 +150,33 @@ export function takeLock(path, fields, onDead) {
   return null;
 }
 
+// ---- the user's Bash hooks govern every check ----
+// A check runs as a Claude Bash call would: each PreToolUse hook of the user's settings whose matcher matches Bash is
+// asked first. A deny, or an ask (nobody is there to answer), refuses the command; it never runs. A hook that fails
+// or times out does not block, as in Claude Code. Returns the refusal reason, or null.
+const matchesBash = (m) => { try { return !m || m === '*' || new RegExp(`^(?:${m})$`).test('Bash'); } catch { return false; } };
+export function hookRefusal(command, cwd, env) {
+  let hooks;
+  try { hooks = JSON.parse(readFileSync(join(env.CLAUDE_CONFIG_DIR || join(env.HOME ?? '', '.claude'), 'settings.json'), 'utf8')).hooks?.PreToolUse; } catch { return null; }
+  const input = JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd });
+  for (const h of Array.isArray(hooks) ? hooks : []) {
+    if (!matchesBash(h?.matcher)) continue;
+    for (const k of h.hooks ?? []) {
+      if (k?.type !== 'command' || !k.command) continue;
+      const r = spawnSync('sh', ['-c', k.command], { cwd, env: { ...env, CLAUDE_PROJECT_DIR: cwd }, input, encoding: 'utf8', timeout: 30e3 });
+      if (r.status === 2) return r.stderr.trim() || 'a PreToolUse hook denied it';
+      let j; try { j = JSON.parse(r.stdout); } catch { continue; }
+      const d = j?.hookSpecificOutput?.permissionDecision;
+      if (d === 'deny' || d === 'ask') return j.hookSpecificOutput.permissionDecisionReason || `a PreToolUse hook answered ${d}`;
+      if (j?.decision === 'block') return j.reason || 'a PreToolUse hook blocked it';
+    }
+  }
+  return null;
+}
+// Checks run in the user's shell when it is bash or zsh (what a spec written against Claude's Bash tool assumes, e.g.
+// `diff <(…) <(…)`), else bash; never POSIX sh.
+const checkShell = (env) => (/(^|\/)(bash|zsh)$/.test(env.SHELL ?? '') ? env.SHELL : '/bin/bash');
+
 // ---- git, outside any Ctx ----
 // A git hook or alias exports these; left in place they redirect every git of the run to the caller's repo.
 const GIT_LOCATION_VARS = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
@@ -290,11 +317,20 @@ function makeCtx({ state, runDir, opts, env, runLock, runToken, verifyLock }) {
     return r ? { out: r.out, secs: Math.round((Date.now() - t0) / 1000) } : null;
   };
 
+  ctx.hookRefusal = (command) => hookRefusal(command, state.worktree, env);
+
   // ---- Verify: one check at a time per repo, across processes ----
   ctx.verify = async (command, outFile, allowedOutputs = []) => {
     const lock = verifyLock;
     const outPath = resolve(runDir, outFile);
     const allowed = allowedOutputs.map(normalizePath);
+    const refused = ctx.hookRefusal(command);
+    if (refused) {
+      mkdirSync(dirname(outPath), { recursive: true });
+      const tail = `[foureyes: not run, refused by a PreToolUse hook of the user's settings: ${redact(refused)}]`;
+      writeFileSync(outPath, `${tail}\n`);
+      return { code: 126, tail, dirtied: false, sha: headNow(), refused: true };
+    }
     const killDead = (held) => { try { const g = JSON.parse(held).pgid; if (g) process.kill(-g, 'SIGKILL'); } catch { /* group already gone */ } };
     let token;
     while (!(token = takeLock(lock, { pid: process.pid, pgid: null }, killDead))) {
@@ -332,7 +368,7 @@ function makeCtx({ state, runDir, opts, env, runLock, runToken, verifyLock }) {
       const code = await new Promise((done) => {
         let p; let c;
         const outs = [sink(), sink()];
-        try { p = spawn('sh', ['-c', command], { cwd: state.worktree, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }); } catch { done(127); return; }
+        try { p = spawn(checkShell(env), ['-c', command], { cwd: state.worktree, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }); } catch { done(127); return; }
         live.add(p);
         rewriteLock(lock, { pid: process.pid, pgid: p.pid }, token);
         const timer = setTimeout(() => { timedOut = true; killGroup(p, 'SIGKILL'); },

@@ -29,7 +29,8 @@ export function makeFakes(dir, handlersModule) {
   script('codex', run('codex'));
   script('git', wantsGit ? run('git') : `exec '${realGit}' "$@"`);
   return {
-    env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, FAKES_DIR: dir },
+    // CLAUDE_CONFIG_DIR: a folder with no settings, so the user's own PreToolUse hooks never run in a test.
+    env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, FAKES_DIR: dir, CLAUDE_CONFIG_DIR: join(dir, 'no-claude-config') },
     calls: () => (existsSync(join(dir, 'calls.jsonl')) ? readFileSync(join(dir, 'calls.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []),
   };
 }

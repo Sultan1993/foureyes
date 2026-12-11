@@ -234,6 +234,13 @@ mistakes, not against a hostile brief.
   whatever `builder` or another wrapper runs while syncing, repository hooks such
   as a `pre-push` hook included. A bot that accepts briefs from other people needs its
   own sandbox around the runner.
+- **Your Bash hooks still apply.** Every Verify, gate, barrier and final-pass command
+  is first put to the `PreToolUse` hooks in your user settings
+  (`$CLAUDE_CONFIG_DIR/settings.json`, default `~/.claude`) whose matcher matches
+  `Bash`, as a Claude Bash call would be. A command a hook denies (or answers `ask`)
+  never runs; when a task's Verify or the barrier is refused, the run stops before any
+  writer starts (`verify-refused`). Commands run in your shell when it is bash or zsh,
+  otherwise bash, never POSIX `sh`.
 - **Runner-owned git runs no hooks** (`core.hooksPath=/dev/null`, literal
   pathspecs), and every commit is limited to the files its task lists. Models never
   run git.

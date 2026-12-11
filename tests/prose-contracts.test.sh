@@ -631,6 +631,9 @@ check "15d README documents the three runner subcommands, the run dir and report
 check "15e README states the trust model and the documented limits" \
   'has "$RM" "Verify commands run as written" && has "$RM" "runs no hooks" && has "$RM" "Sibling edits inside a wave" && has "$RM" "--serial. makes the check exact" && has "$RM" "refuses to start when a tracked file is modified" && has "$RM" "never pushes, merges or opens a pull request"'
 
+check "15f README says Verify obeys the user's Bash hooks and never runs in POSIX sh" \
+  'has "$RM" "Your Bash hooks still apply" && has "$RM" "verify-refused" && has "$RM" "never POSIX .sh."'
+
 echo "--- pressure scenarios inject a file that exists ---"
 # run.sh reports a missing SKILL as BROKEN, but only when someone runs it.
 for s in "$HERE"/pressure/scenarios/*.txt; do

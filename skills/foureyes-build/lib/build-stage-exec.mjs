@@ -431,6 +431,10 @@ async function run(ctx) {
   const { state } = ctx;
   const env = load(ctx);
   collide(ctx, outputs(ctx));
+  // A check the user's hooks refuse can never pass: stop before any writer runs rather than after each fails.
+  const refused = [...new Set([...env.tasks.filter((t) => !TERMINAL.includes(state.tasks[t.id]?.state)).map((t) => t.verify), ctx.opts.barrier].filter(Boolean))]
+    .map((c) => [c, ctx.hookRefusal(c)]).filter(([, why]) => why);
+  if (refused.length) throw new BuildError('verify-refused', refused.map(([c, why]) => `\`${c}\`: ${why}`).join('; '), state.headSha === state.baseSha ? EXIT.failed : EXIT.partial);
   state.stage = 'waves';
   // Recovery: a task with its commit goes on to its review; one without returns to pending and runs cold.
   const done = steps(ctx);

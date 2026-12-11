@@ -18,6 +18,7 @@ const until = async (f) => { for (let i = 0; i < 100 && !f(); i += 1) await new 
 
 const SMOKE = fileURLToPath(new URL('../../../docs/foureyes/specs/2026-12-10-build-v2-smoke.md', import.meta.url));
 const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), 'fe-core-')));
+process.env.CLAUDE_CONFIG_DIR = realpathSync(mkdtempSync(join(tmpdir(), 'fe-core-cfg-'))); // no user hooks in a test
 const sh = (cwd, ...args) => { const r = spawnSync('git', args, { cwd, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
 const repo = () => {
   const wt = join(tmp(), 'wt');
@@ -298,6 +299,41 @@ c.close();`);
   assert.equal((await c.verify('mkdir -p out && echo x > out/gen.txt', 'd3.txt', ['out'])).dirtied, false);
   assert.equal((await c.verify('echo changed > a.txt', 'd4.txt')).dirtied, true);
   c.close();
+});
+
+// A settings folder whose Bash hook denies any command that mentions "forbidden"; an Edit-only hook that would refuse
+// everything must never be asked.
+const hookConfig = () => {
+  const dir = tmp();
+  writeFileSync(join(dir, 'deny.sh'), `if grep -q forbidden; then echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"no forbidden here"}}'; fi\n`);
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: { PreToolUse: [
+    { matcher: 'Edit', hooks: [{ type: 'command', command: 'exit 2' }] },
+    { matcher: 'Bash|Other', hooks: [{ type: 'command', command: `sh '${join(dir, 'deny.sh')}'` }] },
+  ] } }));
+  return dir;
+};
+
+test('ctx.verify: a check the user\'s Bash hooks refuse is never run; others run as before', async () => {
+  const wt = repo();
+  const c = started(wt, { env: { ...process.env, CLAUDE_CONFIG_DIR: hookConfig() } });
+  const no = await c.verify('touch ran.txt; echo forbidden', 'no.txt');
+  assert.equal(no.code, 126);
+  assert.equal(no.refused, true);
+  assert.match(no.tail, /refused by a PreToolUse hook.*no forbidden here/);
+  assert.ok(!existsSync(join(wt, 'ran.txt')), 'the refused command did not run');
+  assert.match(readFileSync(join(c.runDir, 'no.txt'), 'utf8'), /no forbidden here/);
+  assert.equal((await c.verify('echo allowed', 'yes.txt')).code, 0);
+  assert.equal(c.hookRefusal('echo fine'), null);
+  c.close();
+});
+
+test('ctx.verify runs checks in bash or zsh, never POSIX sh', async () => {
+  for (const SHELL of ['/bin/sh', '/bin/bash', undefined]) {
+    const c = started(repo(), { env: { ...process.env, SHELL } });
+    const r = await c.verify('diff <(printf a) <(printf a) && echo same', `s-${String(SHELL).replaceAll('/', '_')}.txt`);
+    assert.equal(r.code, 0, `${SHELL}: ${r.tail}`);
+    c.close();
+  }
 });
 
 test('ctx.outsideCheck reports a stray path, a moved HEAD and a changed branch', () => {
