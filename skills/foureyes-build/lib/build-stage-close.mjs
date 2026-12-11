@@ -136,7 +136,9 @@ async function refute(ctx, rec, heavies) {
       input: `WORKTREE: ${ctx.worktree}\nBASE_SHA: ${ctx.state.baseSha}\nHEAD_SHA: ${rec.head}\n${runnerOwned(ctx.state)}FINDING: ${JSON.stringify(f)}\n`,
     });
     const fact = String(v?.fact ?? '').trim();
-    checks.push({ i: f.i, refuted: !!(v?.refuted && fact), reason: v ? `${v.reason}${fact ? ` Fact: ${fact}` : ''}` : 'fact-check unavailable after 3 attempts' });
+    const refuted = !!(v?.refuted && fact);
+    // confirmed but rated Minor: a latent defect nothing reaches yet. Listed, never sent to the fixer.
+    checks.push({ i: f.i, refuted, latent: !refuted && v?.severity === 'Minor', reason: v ? `${v.reason}${fact ? ` Fact: ${fact}` : ''}` : 'fact-check unavailable after 3 attempts' });
   });
   return checks.sort((a, b) => a.i - b.i);
 }
@@ -185,14 +187,19 @@ async function codeSeam(ctx, env) {
         ctx.write(`seam-code-r${k}.checks.json`, JSON.stringify(checks, null, 2));
       }
       const refuted = new Map(checks.filter((c) => c.refuted).map((c) => [c.i, c.reason]));
-      const survivors = heavies.filter((f) => !refuted.has(f.i));
+      const latent = new Map(checks.filter((c) => c.latent).map((c) => [c.i, c.reason]));
+      const survivors = heavies.filter((f) => !refuted.has(f.i) && !latent.has(f.i));
       const fixed = survivors.length ? await fix(ctx, env, survivors, files) : new Map();
       if (!fixed) return false;
       rec.dispositions = rec.findings.map((f) => (refuted.has(f.i) ? { i: f.i, disposition: 'rejected', note: refuted.get(f.i) }
-        : { i: f.i, disposition: fixed.get(f.i) ?? 'open', note: '' }));
+        : latent.has(f.i) ? { i: f.i, disposition: 'open', severity: 'Minor', note: latent.get(f.i) }
+          : { i: f.i, disposition: fixed.get(f.i) ?? 'open', note: '' }));
       writeFileSync(jf, JSON.stringify(rec, null, 2));
     }
-    const rows = rec.findings.map((f) => ({ severity: f.severity, text: f.text, disposition: rec.dispositions.find((d) => d.i === f.i)?.disposition ?? 'open' }));
+    const rows = rec.findings.map((f) => {
+      const d = rec.dispositions.find((x) => x.i === f.i);
+      return { severity: d?.severity ?? f.severity, text: f.text, disposition: d?.disposition ?? 'open' };
+    });
     const abs = join(ctx.worktree, critique);
     const log = existsSync(abs) ? readFileSync(abs, 'utf8') : `# Critique log — ${state.topic}\n\n`;
     writeFileSync(abs, upsertBlock(log, critiqueBlock('code', k, state.date, rec.secs, rows)));
@@ -300,7 +307,7 @@ function report(ctx, env) {
     for (const d of rec.dispositions ?? []) {
       const f = rec.findings.find((x) => x.i === d.i);
       // An open Minor is listed but never blocks; dropping it made a report say nothing was open when something was.
-      if (d.disposition === 'open') (heavy(f) ? blocking : info).push({ kind: 'code-seam', ref: `round ${k} finding ${f.i}`, text: f.text.replace(/\s+/g, ' ') });
+      if (d.disposition === 'open') (heavy(d.severity ? d : f) ? blocking : info).push({ kind: 'code-seam', ref: `round ${k} finding ${f.i}`, text: f.text.replace(/\s+/g, ' ') });
     }
   }
   for (const { k, rec } of seamRecords(ctx, 'spec')) {

@@ -46,14 +46,16 @@ input or state is one this repository's real callers, stored data or production
 traffic can produce, and the failure scenario names that caller, endpoint, job
 or data shape; (b) it fails on its own, without assuming a second independent
 fault (another bug, a broken dependency, corrupted data, an operator mistake, or
-a race nothing in the code makes likely). A failure no real caller or real data
-can trigger, or one that needs such a second fault, is not a finding at any
-severity: leave it out, never report it as Minor. Missing handling for an error
-path the current callers cannot reach is not a finding either. Style, naming and "could be
-more defensive" points are never Important.
+a race nothing in the code makes likely). Style, naming and "could be more
+defensive" points are never Important.
 
-When FINDING is such a failure, refute it, with the fact that shows nothing
-real reaches it (for example every caller's file:line).
+Refute only what is factually wrong: the code does not behave as the finding
+says, the case is already handled, the finding misreads the diff, or the defect
+is pre-existing. When the code this change adds really does behave as the
+finding says but nothing real reaches it today (no caller, data shape, platform
+or configuration produces the input yet, or it needs an operator mistake), do
+not refute it: it is a latent defect in new code. Confirm it, rate it Minor,
+and say in `reason` what would have to change for it to fire.
 
 ## Output — STRICT JSON ONLY (one object, no fence, no prose)
 {"refuted": false, "confirmed": true, "reason": "one or two sentences with evidence", "fact": "file:line or command output — required when refuted is true", "severity": "Critical|Important|Minor"}

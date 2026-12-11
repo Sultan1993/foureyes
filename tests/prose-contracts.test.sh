@@ -431,8 +431,9 @@ check "32d every review leaves findings.json" \
 check "32f a review knows its round and scope from the runner" \
   'grep -q "\"\$RUNNER\" round" "$RV" && grep -q -- "--scope" "$RV" && grep -q -- "--round \"\$ROUND\"" "$RV"'
 # Field-tested on the M2 PR bot: Important means a real caller can hit it, on its own.
-check "32e reviewer and refuter rate against the same materiality bar" \
-  'has "$ROOT/agents/foureyes-review-critic.md" "materiality bar: (a)" && has "$ROOT/agents/foureyes-refute-critic.md" "materiality bar: (a)" && has "$ROOT/agents/foureyes-refute-critic.md" "is not a finding at any severity" && has "$ROOT/agents/foureyes-review-critic.md" "never report it as Minor"'
+# Replay 2026-12-11 (37 known bugs): deleting what nothing reaches yet killed 6 of 15 real bugs; a latent defect is Minor.
+check "32e reviewer and refuter rate against the same materiality bar; a latent defect is Minor, never deleted" \
+  'has "$ROOT/agents/foureyes-review-critic.md" "materiality bar: (a)" && has "$ROOT/agents/foureyes-refute-critic.md" "materiality bar: (a)" && has "$ROOT/agents/foureyes-review-critic.md" "is a latent defect: report it as Minor" && has "$ROOT/agents/foureyes-refute-critic.md" "it is a latent defect in new code" && ! has "$ROOT/agents/foureyes-refute-critic.md" "is not a finding at any severity"'
 
 echo "--- review: steps 3-6 are one runner call ---"
 check "33a review runs the runner, not its own steps" \
