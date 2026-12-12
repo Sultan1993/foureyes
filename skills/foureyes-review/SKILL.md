@@ -48,10 +48,10 @@ proceeds on the flags the user passed.
     (default: **fable**, at `medium` effort pinned in both agent files). Passed on
     to the runner as `--claude-model`.
   - `--codex-model <id>` — model for the Codex reviewer/refuter (default
-    **`gpt-6.2-astra`**, at `medium` effort). Passed on to the runner as `--codex-model`.
+    **`gpt-6.3-astra`**, at `medium` effort). Passed on to the runner as `--codex-model`.
   Default is Fable medium + Astra medium. This review overrides the wrapper's
   default (`gpt-6.2-sol` at `high`), which the other skills keep: measured on four
-  past bug reviews (2026-12-09), Astra medium caught 9 of 18 known bugs against
+  past bug reviews (2026-12-09, GPT-6.2 Astra), Astra medium caught 9 of 18 known bugs against
   Sol high's 6, with no false alarms, in 40% of the time, at about 1.2× the API
   price; Fable medium + Astra medium together caught 13, Fable high + Sol high 14.
   `--serial` is passed on as `--serial` (one model call at a time).

@@ -290,7 +290,7 @@ async function review(opts, runDir, state, save) {
   const base = sha('base');
   const head = sha('head');
   const claudeModel = opts.claudeModel ?? 'fable';
-  const codexModel = opts.codexModel ?? 'gpt-6.2-astra';
+  const codexModel = opts.codexModel ?? 'gpt-6.3-astra';
   const meta = {
     target: opts.target ?? basename(runDir), base, head, scope: opts.scope ?? '', branch: opts.branch ?? '', round,
     date: new Date().toISOString().slice(0, 10), claudeModel, codexModel, run: basename(runDir), priorCount: prior.length,
