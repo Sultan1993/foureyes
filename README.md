@@ -19,11 +19,11 @@ step of every command, who runs it, and what it produces. (Or open
 
 |            | writes                        | grades                             |
 | ---------- | ----------------------------- | ---------------------------------- |
-| **Claude** | specs, code, commits          | *nothing it wrote itself*          |
+| **Claude** | specs, code                   | *its own work only as a first pass* |
 | **Codex**  | *nothing — read-only sandbox* | every spec, every diff             |
 
-Build also runs a fast same-family check on each task as it lands, before Codex
-sees the change as a whole. That one is a first pass, not the verdict — the
+Commits are made by a script, never by a model. Build also runs a fast
+same-family check on each task as it lands, before Codex sees the change as a whole. That one is a first pass, not the verdict — the
 cross-vendor review is what happens before you are asked where the branch goes.
 
 ---
@@ -140,7 +140,9 @@ what the change is meant to do as text, and the reviewers check it against that
 goal too. A script, `review-run.mjs`, runs the reviews, the duplicate
 marking, the refutation and the report; the same script is available for a PR
 bot to adopt. Findings that match an earlier review of the same branch are
-listed under "Seen in earlier reviews". Advisory throughout: it never merges, never edits, and posts
+listed under "Seen in earlier reviews", and from a branch's third review on, Minor
+findings are no longer listed. Both reviewers run as Fable and GPT-6.3 Astra, at
+medium (`--claude-model`, `--codex-model`). Advisory throughout: it never merges, never edits, and posts
 pull request comments only when you pass `--post`, and only after a complete review (exit 0).
 
 ### /foureyes-investigate
@@ -286,15 +288,17 @@ repo and run `bash tests/run.sh` — no model calls, a few seconds.
 
 ### What the Claude side can do
 
-Codex being read-only is only half the picture. Claude *does* write files, run
-your build and tests, and create commits — on a branch it creates, never on your
-default branch, and never merging or pushing unless you say so. It refuses to
-start on a dirty working tree.
+Codex being read-only is only half the picture. Claude *does* write files and
+run your build and tests (an implementer runs its own task's Verify), and the
+build runner creates commits — on a branch it creates, never on your default
+branch, and never merging or pushing unless you say so. It refuses to start on a
+dirty working tree.
 
 ## Requirements
 
 - **Claude Code**, and a git repository.
-- **The Codex CLI**, signed in:
+- **The Codex CLI**, version 0.177 or newer (older ones reject `gpt-6.3-astra`),
+  signed in:
   ```
   npm install -g @openai/codex
   codex login
@@ -303,10 +307,14 @@ start on a dirty working tree.
   API account for Codex.
 - **`gh`** (GitHub CLI), signed in, only for `/foureyes-review <PR#>`.
 
-**What a run costs in Codex calls.** `build` makes up to five: one approach
-proposal, up to two reviews of the spec and up to two of the diff. `review`
-makes one per model plus one per contested finding. Each is a fresh high-effort
-call, typically a few minutes.
+**What a run costs in Codex calls.** `build` makes one approach proposal, one
+review per spec round (two by default, up to five) and one per diff round (two by
+default) — five by default. `review` makes one review, one duplicate-marking
+call, and one challenge per finding only Claude raised. `investigate` makes one
+proposal per round, one appeal when Codex's own hypotheses were killed, and one
+attack per surviving hypothesis Claude proposed or both did. Each is a fresh call
+on GPT-6.3 Astra at medium effort (investigate's second round at high), typically
+a few minutes.
 
 Without Codex the commands still run if you pass `--skip-critics`, but only one
 model family is involved and the cross-checking — the reason to install this — is
@@ -355,21 +363,22 @@ never show up in `git status`.
 
 ## Configuration
 
-Optional environment variables, all with working defaults.
+Every command runs Codex as `gpt-6.3-astra` at `medium` effort. A benchmark on
+2026-12-10 (with GPT-6.2 Astra) matched the earlier setting, Fable and Sol at
+high, for about half the tokens. Where you can change it:
 
 | | default | effect |
 | --- | --- | --- |
-| `CODEX_CRITIC_EFFORT` | `high` | reasoning depth — `minimal` … `high` … `xhigh` |
-| `CODEX_CRITIC_SEARCH` | `1` | live web search, so a critic can check a library claim against current docs |
-| `CODEX_CRITIC_MODEL` | `gpt-6.2-sol` | empty string uses your account default |
-| `CODEX_CRITIC_MAX_ROUNDS` | `2` | passes per review stage |
+| `CODEX_CRITIC_MODEL` | `gpt-6.3-astra` | `build` only; `review` takes `--codex-model`, `investigate` fixes it |
+| `CODEX_CRITIC_EFFORT` | `medium` | `build` only — `minimal` … `high` … `xhigh` |
+| `CODEX_CRITIC_SEARCH` | `1` | live web search in every command, so a critic can check a library claim against current docs |
+
+Round budgets come from `--spec-rounds` and `--code-rounds`. Called on its own,
+`scripts/codex-critic.sh` keeps its older defaults, `gpt-6.2-sol` at `high`.
 
 Claude-side effort is pinned per role in each agent's frontmatter, because the
 Agent tool has no effort parameter: mechanical and standard work runs on Sonnet at
-medium, design judgement on Fable, also at medium. The build runner sends its Codex
-calls (approaches, spec and code review) as `gpt-6.3-astra` at `medium` unless the
-two variables above are set; a benchmark on 2026-12-10 (with GPT-6.2 Astra) matched the shipped quality
-with Fable and Sol at high for about half the tokens.
+medium, design judgement on Fable, also at medium.
 
 Specs are drafted on Claude's frontier model. If it is unavailable — a
 spent quota, most often — drafting falls back to Opus and says so in the
