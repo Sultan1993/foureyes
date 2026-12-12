@@ -131,7 +131,7 @@ test('agreed findings skip refute', async () => {
     { pid: process.pid, step: 'done', status: 'complete', exit: 0, digest: r.digest, gaps: [], unavailable: [] });
   const meta = s.read('meta.json');
   assert.deepEqual({ ...meta, date: 'd' }, {
-    target: 'run', base: BASE, head: HEAD, scope: '', branch: '', round: 1, date: 'd', claudeModel: 'fable', codexModel: 'gpt-6.2-astra',
+    target: 'run', base: BASE, head: HEAD, scope: '', branch: '', round: 1, date: 'd', claudeModel: 'fable', codexModel: 'gpt-6.3-astra',
     run: 'run', priorCount: 0, status: 'complete', gaps: [], unavailable: [],
   });
   assert.deepEqual([EXIT, ATTEMPTS, CALL_TIMEOUT_MS, KILL_GRACE_MS, RUN_DEADLINE_MS, PARALLEL],

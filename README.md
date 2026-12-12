@@ -367,8 +367,8 @@ Optional environment variables, all with working defaults.
 Claude-side effort is pinned per role in each agent's frontmatter, because the
 Agent tool has no effort parameter: mechanical and standard work runs on Sonnet at
 medium, design judgement on Fable, also at medium. The build runner sends its Codex
-calls (approaches, spec and code review) as `gpt-6.2-astra` at `medium` unless the
-two variables above are set; a benchmark on 2026-12-10 matched the shipped quality
+calls (approaches, spec and code review) as `gpt-6.3-astra` at `medium` unless the
+two variables above are set; a benchmark on 2026-12-10 (with GPT-6.2 Astra) matched the shipped quality
 with Fable and Sol at high for about half the tokens.
 
 Specs are drafted on Claude's frontier model. If it is unavailable — a

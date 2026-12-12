@@ -160,7 +160,7 @@ export function renderReport(meta, ranked, refuted = [], prior = []) {
   const out = [];
   out.push(`# foureyes-review — ${meta.target || 'diff'}`, '');
   out.push(`- Base \`${meta.base || '?'}\` → Head \`${meta.head || '?'}\``);
-  out.push(`- Reviewers: Claude (${meta.claudeModel || 'fable'}) + Codex (${meta.codexModel || 'gpt-6.2-astra'})`);
+  out.push(`- Reviewers: Claude (${meta.claudeModel || 'fable'}) + Codex (${meta.codexModel || 'gpt-6.3-astra'})`);
   if (meta.note) out.push(`- Note: ${meta.note}`);
   if (meta.priorCount > 0) out.push(`- Earlier findings given to the reviewers: ${meta.priorCount}`);
   out.push(`- Findings: ${c.Critical} Critical, ${c.Important} Important, ${c.Minor} Minor`, '');

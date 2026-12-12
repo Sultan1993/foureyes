@@ -32,11 +32,11 @@ it started come from the arguments alone. Your final message is all the user see
 
 **Models.** The Claude proposer and refuter is `foureyes-investigator`: pass
 `model: fable` on every dispatch (effort `medium` is pinned in its file). Sol is
-Codex on `gpt-6.2-astra` at `medium`: every `"$WRAP"` call carries
-`CODEX_CRITIC_MODEL=gpt-6.2-astra CODEX_CRITIC_EFFORT=medium` inline, because
+Codex on `gpt-6.3-astra` at `medium`: every `"$WRAP"` call carries
+`CODEX_CRITIC_MODEL=gpt-6.3-astra CODEX_CRITIC_EFFORT=medium` inline, because
 shell state does not survive between Bash calls and the wrapper's own default is
 `gpt-6.2-sol` at `high`. Same pair as foureyes-review, measured there on
-2026-12-09.
+2026-12-09 (with GPT-6.2 Astra).
 
 **This command changes NO CODE.** No fixes, no edits to anything that runs, no
 commits, no branches. The only files it creates are its own report and critique
@@ -116,7 +116,7 @@ The breadth scouts bring is kept for Step 4, when a first round has missed.
 printf '%s\n' "PROPOSE" "SYMPTOM: <one line>" "REPRO: <command or 'none'>" \
   "STARTED: <when, or 'unknown'>" "" "DETAILS:" "<the arguments, verbatim>" \
   "" "RULED OUT:" "<what the caller already tried or eliminated, or 'none'>" \
-  | CODEX_CRITIC_MODEL=gpt-6.2-astra CODEX_CRITIC_EFFORT=medium "$WRAP" investigate
+  | CODEX_CRITIC_MODEL=gpt-6.3-astra CODEX_CRITIC_EFFORT=medium "$WRAP" investigate
 ```
 …and `subagent_type: foureyes-investigator`, `model: fable`, same content, as Assignment
 PROPOSE. Both emit the same template, so Step 3 is a copy rather than a rewrite.
@@ -172,7 +172,7 @@ the scout's `OBSERVATION` and `RESULT`, as Assignment APPEAL, both in ONE messag
 
 ```bash
 printf '%s\n' "APPEAL" "SYMPTOM: <one line>" "" "<per killed hypothesis: its number, claim, MECHANISM, DISPROOF, and the scout's OBSERVATION and RESULT>" \
-  | CODEX_CRITIC_MODEL=gpt-6.2-astra CODEX_CRITIC_EFFORT=medium "$WRAP" investigate
+  | CODEX_CRITIC_MODEL=gpt-6.3-astra CODEX_CRITIC_EFFORT=medium "$WRAP" investigate
 ```
 …and `foureyes-investigator`, `model: fable`, for Fable's. A hypothesis both proposed goes
 to both; a proposer with no kills gets no call. Each answers `ACCEPT` or
@@ -230,7 +230,7 @@ printf '%s\n' "PROPOSE" "SYMPTOM: <one line>" "REPRO: <command or 'none'>" \
   "STARTED: <when, or 'unknown'>" "" "DETAILS:" "<the arguments, verbatim>" \
   "" "RULED OUT:" "<the caller's list, plus each killed hypothesis and the observation that killed it>" \
   "" "SCOUT FINDINGS:" "<all scout reports, findings numbered>" \
-  | CODEX_CRITIC_MODEL=gpt-6.2-astra CODEX_CRITIC_EFFORT=high "$WRAP" investigate
+  | CODEX_CRITIC_MODEL=gpt-6.3-astra CODEX_CRITIC_EFFORT=high "$WRAP" investigate
 ```
 The proposers cite those ids under `BASED ON`, and Step 7 records them, which is
 how `foureyes-ledger` later tells whether the scouts ever turn a miss into a
@@ -248,7 +248,7 @@ one. Batch these in ONE message.
 
 ```bash
 printf '%s\n' "REFUTE" "HYPOTHESIS: <claim>" "MECHANISM: <...>" \
-  "EVIDENCE: <what the scout observed>" | CODEX_CRITIC_MODEL=gpt-6.2-astra CODEX_CRITIC_EFFORT=medium "$WRAP" investigate
+  "EVIDENCE: <what the scout observed>" | CODEX_CRITIC_MODEL=gpt-6.3-astra CODEX_CRITIC_EFFORT=medium "$WRAP" investigate
 ```
 …or `foureyes-investigator`, `model: fable`, with Assignment REFUTE. Each returns
 `REFUTED: yes|no`, `BECAUSE:`, and for `yes` a `FACT:` to check.

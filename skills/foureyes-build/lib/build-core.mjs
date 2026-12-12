@@ -363,7 +363,7 @@ function makeCtx({ state, runDir, opts, env, runLock, runToken, verifyLock }) {
 
   ctx.codexCall = async ({ stage, mode, input, round, maxRounds, validate }) => {
     // Codex runs as Astra at medium, the pair the review uses (benchmark 2026-12-10); a user's own override wins.
-    const cenv = { ...env, CODEX_CRITIC_MODEL: env.CODEX_CRITIC_MODEL || 'gpt-6.2-astra', CODEX_CRITIC_EFFORT: env.CODEX_CRITIC_EFFORT || 'medium', CODEX_CRITIC_UNTRUSTED: '1', ...(round ? { CODEX_CRITIC_ROUND: String(round), CODEX_CRITIC_MAX_ROUNDS: String(maxRounds ?? 2) } : {}) };
+    const cenv = { ...env, CODEX_CRITIC_MODEL: env.CODEX_CRITIC_MODEL || 'gpt-6.3-astra', CODEX_CRITIC_EFFORT: env.CODEX_CRITIC_EFFORT || 'medium', CODEX_CRITIC_UNTRUSTED: '1', ...(round ? { CODEX_CRITIC_ROUND: String(round), CODEX_CRITIC_MAX_ROUNDS: String(maxRounds ?? 2) } : {}) };
     const t0 = Date.now();
     const r = await tries({ stage, role: mode, family: 'codex', model: cenv.CODEX_CRITIC_MODEL },
       () => runProcess(join(ROOT, 'scripts', 'codex-critic.sh'), [mode], input, { cwd: state.worktree, env: cenv, timeoutMs: within(CALL_TIMEOUT_MS) }),
