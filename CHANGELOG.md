@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0](https://github.com/Sultan1993/foureyes/compare/v1.5.0...v1.6.0) (2026-12-12)
+
+
+### Features
+
+* Codex critics and reviewers run on gpt-6.3-astra ([#24](https://github.com/Sultan1993/foureyes/issues/24)) ([ad5263b](https://github.com/Sultan1993/foureyes/commit/ad5263b82e3f21d5f750a0de59090ad17ae824ef))
+
 ## [1.5.0](https://github.com/Sultan1993/foureyes/compare/v1.4.8...v1.5.0) (2026-12-11)
 
 
