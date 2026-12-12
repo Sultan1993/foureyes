@@ -1,12 +1,14 @@
 # foureyes
 
-> **Claude writes the code. Codex reviews it.**
+> **Two models at every step, checking each other.**
 
 A [Claude Code](https://docs.claude.com/en/docs/claude-code) plugin that runs your
-development pipeline across two model families. Claude designs and writes.
-OpenAI's Codex reads every spec and diff it produces — in a read-only
-sandbox, never having seen how Claude got there — because a model checking its own
-work tends to agree with itself.
+development pipeline with two model families as peers. Wherever a call is made —
+which approach to take, what is wrong with a spec or a diff, what causes a bug —
+Claude and OpenAI's Codex each give their own answer without seeing the other's,
+and each one's answer is put to the other. A model checking its own work tends to
+agree with itself; a second family from another vendor does not share its blind
+spots.
 
 ```
 /plugin marketplace add Sultan1993/foureyes
@@ -17,14 +19,17 @@ work tends to agree with itself.
 step of every command, who runs it, and what it produces. (Or open
 `docs/index.html` after cloning.)
 
-|            | writes                        | grades                             |
-| ---------- | ----------------------------- | ---------------------------------- |
-| **Claude** | specs, code                   | *its own work only as a first pass* |
-| **Codex**  | *nothing — read-only sandbox* | every spec, every diff             |
+| | Claude | Codex |
+| --- | --- | --- |
+| **approaches** (build) | proposes, then ranks both sets blind to who proposed them | proposes |
+| **spec** (build) | drafts it, answers each finding | critiques it |
+| **code** (build) | implements, reviews each task, fact-checks every Codex finding | reviews the whole diff |
+| **review** | reviews the diff, challenges what only Codex found | reviews the same diff, challenges what only Claude found |
+| **investigate** | proposes causes, runs the disproofs, attacks Codex's survivors | proposes causes, attacks Claude's survivors |
 
-Commits are made by a script, never by a model. Build also runs a fast
-same-family check on each task as it lands, before Codex sees the change as a whole. That one is a first pass, not the verdict — the
-cross-vendor review is what happens before you are asked where the branch goes.
+Approaches, reviews and hypotheses are made blind: neither model sees the other's
+answer. Codex runs in a read-only sandbox, so the edits to your files are made on
+the Claude side, and the commits by a script.
 
 ---
 
@@ -34,7 +39,7 @@ Ask a model to check its own work and it tends to agree with itself. It repeats
 the assumption that caused the problem, because from the inside the assumption is
 invisible.
 
-Running the critic on a different model family, from a different vendor, gives you
+Running a second model family, from a different vendor, alongside the first gives you
 a reader that has to reconstruct your intent from the artifact instead of
 remembering it. That is not a guarantee of catching more — it is a way of not
 sharing the author's blind spots by default.
@@ -56,21 +61,23 @@ flowchart TD
   subgraph BD ["/foureyes-build"]
     A([your brief]) --> B["Claude proposes approaches"]
     A --> C["Codex proposes approaches"]
-    B --> D{{"you pick — once"}}
-    C --> D
+    B --> R["Claude ranks both sets, blind to who proposed what"]
+    C --> R
+    R --> D{{"you pick — once"}}
     D --> E["Claude writes the spec"]
     E --> F["Codex critiques it · max 2 rounds"]
     F --> I["waves of implementers, in parallel"]
     I --> J["each task reviewed on its own"]
     J --> K["Codex reviews the whole diff · max 2 rounds"]
-    K --> L{{"you choose — PR, merge, or leave it"}}
+    K --> X["Claude fact-checks each finding, then fixes"]
+    X --> L{{"you choose — PR, merge, or leave it"}}
   end
 
   classDef claude fill:#F4E3DA,stroke:#A6461D,color:#3A1B0C
   classDef codex fill:#D9EAE5,stroke:#1C6E5E,color:#0C2A24
   classDef human fill:#2B322F,stroke:#2B322F,color:#FFFFFF
   classDef plain fill:#EFF2EE,stroke:#8B948F,color:#202724
-  class B,E,I,J claude
+  class B,R,E,I,J,X claude
   class C,F,K codex
   class D,L human
   class A plain
@@ -78,7 +85,8 @@ flowchart TD
 
 The two proposal steps run **at the same time and blind** — neither model sees the
 other's answer, which is the only moment their independence is worth anything.
-Everything after that alternates: Claude writes, Codex reads, Claude revises.
+After that Claude writes and both read: Codex the spec and the whole diff, Claude
+each task and every Codex finding.
 
 ## The commands
 

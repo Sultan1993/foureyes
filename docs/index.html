@@ -142,8 +142,8 @@ footer{margin-top:5rem;padding-top:1.6rem;border-top:1px solid var(--line);font-
   <div class="herogrid">
     <div>
       <span class="eyebrow">foureyes &middot; a Claude Code plugin</span>
-      <h1>Claude writes it. <em>Codex</em> reviews it.</h1>
-      <p class="deck">Claude designs and writes. <b>OpenAI's Codex reads every spec and diff it produces</b> — in a read-only sandbox, never having seen how Claude got there — because a model checking its own work tends to agree with itself. Four commands cover building (planning included), reviewing, debugging and measuring.</p>
+      <h1>Two models at every step, <em>checking each other</em>.</h1>
+      <p class="deck">Claude and OpenAI&rsquo;s Codex work as peers. <b>Wherever a call is made</b> — which approach to take, what is wrong with a spec or a diff, what causes a bug — each gives its own answer without seeing the other&rsquo;s, and each one&rsquo;s answer is put to the other. A model checking its own work tends to agree with itself; a second family from another vendor does not share its blind spots. Four commands cover building (planning included), reviewing, debugging and measuring.</p>
       <div class="cta">
         <pre class="inst"><span class="c"># in Claude Code</span>
 /plugin marketplace add Sultan1993/foureyes
@@ -151,26 +151,35 @@ footer{margin-top:5rem;padding-top:1.6rem;border-top:1px solid var(--line);font-
       </div>
     </div>
     <div class="proof">
-      <div class="cap">who writes, who reviews</div>
-      <div class="prow head"><div></div><div>writes</div><div>grades</div></div>
-      <div class="prow"><div class="who ox">Claude</div>
-        <div class="yes">specs and code; a script makes the commits</div>
-        <div class="no">its own work only as a first pass</div></div>
-      <div class="prow"><div class="who vd">Codex</div>
-        <div class="no">nothing — read-only sandbox</div>
-        <div class="yes">every spec and diff</div></div>
+      <div class="cap">who does what</div>
+      <div class="prow head"><div></div><div>Claude</div><div>Codex</div></div>
+      <div class="prow"><div class="who">approaches</div>
+        <div class="yes">proposes, then ranks both sets blind to who proposed them</div>
+        <div class="yes">proposes</div></div>
+      <div class="prow"><div class="who">spec</div>
+        <div class="yes">drafts it, answers each finding</div>
+        <div class="yes">critiques it</div></div>
+      <div class="prow"><div class="who">code</div>
+        <div class="yes">implements, reviews each task, fact-checks every Codex finding</div>
+        <div class="yes">reviews the whole diff</div></div>
+      <div class="prow"><div class="who">review</div>
+        <div class="yes">reviews the diff, challenges what only Codex found</div>
+        <div class="yes">reviews the same diff, challenges what only Claude found</div></div>
+      <div class="prow"><div class="who">investigate</div>
+        <div class="yes">proposes causes, runs the disproofs, attacks Codex&rsquo;s survivors</div>
+        <div class="yes">proposes causes, attacks Claude&rsquo;s survivors</div></div>
     </div>
     <p style="margin:1.1rem 0 0;font-size:.88rem;color:var(--ink2);line-height:1.55;max-width:72ch">
-    Build also runs a fast same-family check on each task as it lands, before Codex
-    sees the change as a whole. That one is a first pass, not the verdict — the
-    cross-vendor review is what happens before you are asked where the branch goes.</p>
+    Approaches, reviews and hypotheses are made blind: neither model sees the other&rsquo;s
+    answer. Codex runs in a read-only sandbox, so the edits to your files are made on the
+    Claude side, and the commits by a script.</p>
 </div>
 </header>
 
 <section>
   <span class="eyebrow">why two models</span>
   <h2>Self-review inherits the author's blind spots.</h2>
-  <p class="lede">Ask a model to check its own work and it tends to agree with itself. It repeats the assumption that caused the problem, because the assumption is invisible from the inside. Running the critic on a different model family, from a different vendor, gives you a reader that has to reconstruct your intent from the artifact instead of remembering it. It is not a guarantee of catching more — it is a way of not sharing the author's assumptions by default.</p>
+  <p class="lede">Ask a model to check its own work and it tends to agree with itself. It repeats the assumption that caused the problem, because the assumption is invisible from the inside. Running a second model family, from a different vendor, alongside the first gives you a reader that has to reconstruct your intent from the artifact instead of remembering it. It is not a guarantee of catching more — it is a way of not sharing the author's assumptions by default.</p>
   <p class="lede">So the split is structural, not stylistic. Codex is invoked in a read-only sandbox and cannot edit, stage or commit anything. It reads, it reports, and every fix stays on the Claude side.</p>
   <p class="lede">One Claude session, <b>the coordinator</b>, starts the run, relays the one question to you and reports the result. In <span class="m">build</span> a script, the build runner, calls the models, runs each task&rsquo;s check, makes every commit and writes the report.</p>
 </section>
