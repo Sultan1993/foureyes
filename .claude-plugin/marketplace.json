@@ -9,5 +9,5 @@
       "source": "./"
     }
   ],
-  "description": "Pairs Claude with OpenAI Codex so the model that writes your code never reviews it."
+  "description": "Claude and OpenAI Codex as peers at every step, each checking the other."
 }

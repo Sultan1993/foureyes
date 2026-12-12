@@ -142,8 +142,8 @@ footer{margin-top:5rem;padding-top:1.6rem;border-top:1px solid var(--line);font-
   <div class="herogrid">
     <div>
       <span class="eyebrow">foureyes &middot; a Claude Code plugin</span>
-      <h1>Claude writes it. <em>Codex</em> reviews it.</h1>
-      <p class="deck">Claude designs and writes. <b>OpenAI's Codex reads every spec and diff it produces</b> — in a read-only sandbox, never having seen how Claude got there — because a model checking its own work tends to agree with itself. Five commands cover planning, building, reviewing, debugging and measuring.</p>
+      <h1>Two models at every step, <em>checking each other</em>.</h1>
+      <p class="deck">Claude and OpenAI&rsquo;s Codex work as peers. <b>Wherever a call is made</b> — which approach to take, what is wrong with a spec or a diff, what causes a bug — each gives its own answer without seeing the other&rsquo;s, and each one&rsquo;s answer is put to the other. A model checking its own work tends to agree with itself; a second family from another vendor does not share its blind spots. Four commands cover building (planning included), reviewing, debugging and measuring.</p>
       <div class="cta">
         <pre class="inst"><span class="c"># in Claude Code</span>
 /plugin marketplace add Sultan1993/foureyes
@@ -151,26 +151,35 @@ footer{margin-top:5rem;padding-top:1.6rem;border-top:1px solid var(--line);font-
       </div>
     </div>
     <div class="proof">
-      <div class="cap">who writes, who reviews</div>
-      <div class="prow head"><div></div><div>writes</div><div>grades</div></div>
-      <div class="prow"><div class="who ox">Claude</div>
-        <div class="yes">specs, code — and every commit</div>
-        <div class="no">its own work only as a first pass</div></div>
-      <div class="prow"><div class="who vd">Codex</div>
-        <div class="no">nothing — read-only sandbox</div>
-        <div class="yes">every spec and diff</div></div>
+      <div class="cap">who does what</div>
+      <div class="prow head"><div></div><div>Claude</div><div>Codex</div></div>
+      <div class="prow"><div class="who">approaches</div>
+        <div class="yes">proposes, then ranks both sets blind to who proposed them</div>
+        <div class="yes">proposes</div></div>
+      <div class="prow"><div class="who">spec</div>
+        <div class="yes">drafts it, answers each finding</div>
+        <div class="yes">critiques it</div></div>
+      <div class="prow"><div class="who">code</div>
+        <div class="yes">implements, reviews each task, fact-checks every Codex finding</div>
+        <div class="yes">reviews the whole diff</div></div>
+      <div class="prow"><div class="who">review</div>
+        <div class="yes">reviews the diff, challenges what only Codex found</div>
+        <div class="yes">reviews the same diff, challenges what only Claude found</div></div>
+      <div class="prow"><div class="who">investigate</div>
+        <div class="yes">proposes causes, runs the disproofs, attacks Codex&rsquo;s survivors</div>
+        <div class="yes">proposes causes, attacks Claude&rsquo;s survivors</div></div>
     </div>
     <p style="margin:1.1rem 0 0;font-size:.88rem;color:var(--ink2);line-height:1.55;max-width:72ch">
-    Build also runs a fast same-family check on each task as it lands, before Codex
-    sees the change as a whole. That one is a first pass, not the verdict — the
-    cross-vendor review is what happens before you are asked where the branch goes.</p>
+    Approaches, reviews and hypotheses are made blind: neither model sees the other&rsquo;s
+    answer. Codex runs in a read-only sandbox, so the edits to your files are made on the
+    Claude side, and the commits by a script.</p>
 </div>
 </header>
 
 <section>
   <span class="eyebrow">why two models</span>
   <h2>Self-review inherits the author's blind spots.</h2>
-  <p class="lede">Ask a model to check its own work and it tends to agree with itself. It repeats the assumption that caused the problem, because the assumption is invisible from the inside. Running the critic on a different model family, from a different vendor, gives you a reader that has to reconstruct your intent from the artifact instead of remembering it. It is not a guarantee of catching more — it is a way of not sharing the author's assumptions by default.</p>
+  <p class="lede">Ask a model to check its own work and it tends to agree with itself. It repeats the assumption that caused the problem, because the assumption is invisible from the inside. Running a second model family, from a different vendor, alongside the first gives you a reader that has to reconstruct your intent from the artifact instead of remembering it. It is not a guarantee of catching more — it is a way of not sharing the author's assumptions by default.</p>
   <p class="lede">So the split is structural, not stylistic. Codex is invoked in a read-only sandbox and cannot edit, stage or commit anything. It reads, it reports, and every fix stays on the Claude side.</p>
   <p class="lede">One Claude session, <b>the coordinator</b>, starts the run, relays the one question to you and reports the result. In <span class="m">build</span> a script, the build runner, calls the models, runs each task&rsquo;s check, makes every commit and writes the report.</p>
 </section>
@@ -187,7 +196,7 @@ footer{margin-top:5rem;padding-top:1.6rem;border-top:1px solid var(--line);font-
   <h2>One machine at four scales.</h2>
   <p class="lede">Every command runs the same skeleton, so learning one teaches you the others. Read <em>across</em> a row to see it. The empty cells matter too: <span class="m">review</span> never drafts anything, <span class="m">investigate</span> never changes your code, and <span class="m">build</span> only explores options when you hand it a brief instead of a spec. Click any step for detail.</p>
   <div class="gwrap"><table class="grid"><thead><tr>
-    <th class="ph">phase</th><th>build</th><th>review</th><th>investigate</th>
+    <th class="ph">phase</th><th>build</th><th>review</th><th>investigate</th><th>ledger</th>
   </tr></thead><tbody id="gridbody"></tbody></table></div>
   <div class="key">
     <span><i style="background:var(--ox)"></i>Claude</span>
@@ -210,11 +219,11 @@ footer{margin-top:5rem;padding-top:1.6rem;border-top:1px solid var(--line);font-
   <p class="lede">These are checked by the plugin's own test suite, which ships with it. Clone the repo and run <code>bash foureyes/tests/run.sh</code> to see the checks pass — no model calls, a few seconds.</p>
   <div class="gu">
     <div><h4>Codex can't write</h4><p>Every Codex call runs in a read-only sandbox. It can read your repository and run <code>git log</code>, and it cannot modify a single byte. There is no mode in which the reviewer edits your code.</p></div>
-    <div><h4>Only the runner commits</h4><p>When several implementers work at once they share one working tree, so none of them may touch git or run commands. The build runner checks that nothing outside the wave&rsquo;s files changed, then commits one task at a time, scoped to that task&rsquo;s own files, with repository hooks switched off for its own git calls.</p></div>
+    <div><h4>Only the runner commits</h4><p>When several implementers work at once they share one working tree, so none of them may touch git, and the only command one may run is its own task&rsquo;s Verify, one check at a time. The build runner checks that nothing outside the wave&rsquo;s files changed, then commits one task at a time, scoped to that task&rsquo;s own files, with repository hooks switched off for its own git calls.</p></div>
     <div><h4>Every critic loop ends</h4><p>A reviewer reading a document again always finds one more thing. Each review stage has a round budget (two by default), after which the author revises once and the pipeline moves on. The cap, not agreement, is what ends the loop.</p></div>
     <div><h4>Agreement is never proof</h4><p>Two models liking the same answer is a signal, not a verdict. Nothing is accepted because both agreed; in <span class="m">investigate</span>, a hypothesis is only settled by an observation that could have disproved it.</p></div>
     <div><h4>Findings are recorded with their outcome</h4><p>Every review finding is logged with what became of it — fixed, kept deliberately, or checked and found false — alongside what the round cost. You can see for yourself whether the second model is earning its time.</p></div>
-    <div><h4>What the Claude side can do</h4><p>Codex being read-only is only half the picture. Claude <em>does</em> write files, run your build and tests, and create commits — on a branch it makes, never on your default branch, and never merging or pushing unless you say so. It refuses to start on a dirty working tree.</p></div>
+    <div><h4>What the Claude side can do</h4><p>Codex being read-only is only half the picture. Claude <em>does</em> write files and run your build and tests, and the build runner creates commits — on a branch it makes, never on your default branch, and never merging or pushing unless you say so. It refuses to start on a dirty working tree.</p></div>
     <div><h4>No other plugin required</h4><p>foureyes depends on nothing but Claude Code and the Codex CLI. Install it into any repository and the commands work on their own.</p></div>
   </div>
 </section>
@@ -234,7 +243,7 @@ footer{margin-top:5rem;padding-top:1.6rem;border-top:1px solid var(--line);font-
   <h2>What you need.</h2>
   <div class="req">
     <div><h4 style="margin:0 0 .4rem;font-size:.96rem">Requirements</h4>
-      <p style="margin:0;font-size:.89rem;color:var(--ink2);line-height:1.55">Claude Code, a git repository, and the Codex CLI signed in:</p>
+      <p style="margin:0;font-size:.89rem;color:var(--ink2);line-height:1.55">Claude Code, a git repository, and the Codex CLI, version 0.177 or newer (older ones reject <code>gpt-6.3-astra</code>), signed in:</p>
       <pre class="inst" style="margin-top:.7rem">npm install -g @openai/codex
 codex login</pre>
       <p style="margin:.7rem 0 0;font-size:.85rem;color:var(--ink2);line-height:1.5">Without Codex the commands still run if you pass <code>--skip-critics</code>, but only one model family is involved and the cross-checking is gone.</p>
@@ -273,7 +282,7 @@ const CMD=[
 {id:'build',name:'/foureyes-build',arg:'&lt;brief or spec&gt;',
  for:'Take a brief or a spec to a reviewed branch. It replaces the old brainstorm command: /foureyes-build &lt;brief&gt; does what brainstorm did and keeps going, and --spec-only stops once the spec exists.',
  how:'One script, the build runner, runs every stage. Both models propose approaches, Claude writes the spec and Codex reviews it, tasks run in waves, each is reviewed on its own, then Codex reviews everything together.',
- facts:['asks you once','~20–90 min','ends with commits'],
+ facts:['asks you twice at most','~20–90 min','ends with commits'],
  sub:'Hand it a spec and it executes. Hand it a brief and it proposes, drafts and reviews a spec first, then executes. Either way it works on a branch and never merges without asking. Run without a person (a bot, a script) it asks nothing: it takes the recommended approach, records it, and goes on.',
  steps:[
  {id:'0',ph:'set up',t:'Work out what you gave it',a:['coord'],
@@ -293,13 +302,13 @@ const CMD=[
  {id:'7',ph:'finish',t:'The task list and the plan page',a:['det'],
   d:'The task list is derived from the final spec and committed. The plan page, every task in the waves it will run in, is written into the run directory. With --spec-only the run ends here: nothing executed, nothing verified.'},
  {id:'8',ph:'act',t:'Run a wave of tasks at once',a:['impl'],par:1,
-  d:'Tasks whose file lists do not overlap run concurrently, at most four at a time (--serial runs one). Straightforward tasks go to a smaller, cheaper model; ones needing design judgement go to a larger one. Implementers may run only their own task's Verify and touch only their own files.'},
+  d:'Tasks whose file lists do not overlap run concurrently, at most four at a time (--serial runs one). Straightforward tasks go to a smaller, cheaper model; ones needing design judgement go to a larger one. Implementers may run only their own task&rsquo;s Verify and touch only their own files.'},
  {id:'9',ph:'act',t:'Check, then commit each task',a:['det'],
   d:'The script checks that nothing outside the wave’s files changed, runs each task’s Verify command, and gives a failing task up to two fix turns. One commit per task, containing only that task’s files. A task that cannot be fixed is rolled back and listed as failed.'},
  {id:'10',ph:'review',t:'Review each task',a:['sub'],par:1,
   d:'Two verdicts per task, does it match the spec and is the code good, and both must pass. Findings go back for up to two fixes; what remains is listed as open, with the commits kept.'},
  {id:'11',ph:'review',t:'Codex reviews the whole change',a:['sol'],
-  d:'The first time anyone sees all the work together. Each Critical or Important finding is fact-checked first; a finding with a fact against it is rejected, the rest are fixed and re-checked. Up to two rounds (--code-rounds).'},
+  d:'The first time anyone sees all the work together. Claude fact-checks each Critical or Important finding first: one with a fact against it is rejected, one confirmed but only Minor (a latent defect nothing reaches yet) is listed and not fixed, and the rest are fixed and re-checked. Up to two rounds (--code-rounds).'},
  {id:'12',ph:'act',t:'The final pass',a:['det'],
   d:'Every Verify command, every gate and any --barrier command runs once more on the final head. The run counts as verified only when one pass is all green on exactly that commit.'},
  {id:'F',ph:'finish',t:'You decide where it goes',a:['you'],
@@ -399,5 +408,5 @@ document.getElementById('cmds').innerHTML=CMD.map(c=>`
      <span class="acs">${s.a.map(a=>`<span class="ac ${A[a].c}">${A[a].n}</span>`).join('')}${s.par?'<span class="f">at the same time</span>':''}</span>
      <p>${s.d}</p></span></li>`).join('')}</ol></div>`).join('');
 document.getElementById('roster').innerHTML=ROSTER.map(r=>
- `<tr><td class="n">${r[0]}</td><td>${r[1]}</td><td class="n">${r[2]}</td><td class="n">${r[3]}</td><td class="n">${r[4]}</td><td>${r[5]}</td></tr>`).join('');
+ `<tr><td class="n">${r[0]}</td><td>${r[1]}</td><td class="n">${r[2]}</td><td class="n">${r[3]}</td><td class="n">${r[4]}</td></tr>`).join('');
 </script>

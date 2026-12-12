@@ -639,6 +639,9 @@ check "15g implementers may run only their own Verify, through the runner's lock
 # Owner, 2026-12-11: foureyes is machine-agnostic; it never names the owner's build machines or wrappers.
 check "15h no file names a particular machine or build wrapper" \
   '! git -C "$ROOT" grep -qiwE "builder|builders|M2_HOST|ssh m[24]|/Users/[a-z]+" -- . ":!docs/foureyes" ":!CHANGELOG.md" ":!tests/prose-contracts.test.sh"'
+# A stray apostrophe in a step's text once broke the script, and the page rendered no steps at all.
+check "15i the docs page script parses" \
+  'awk "/<script>/{f=1;next}/<\\/script>/{f=0}f" "$DX" | node -e "new Function(require(\"fs\").readFileSync(0, \"utf8\"))"'
 
 echo "--- pressure scenarios inject a file that exists ---"
 # run.sh reports a missing SKILL as BROKEN, but only when someone runs it.

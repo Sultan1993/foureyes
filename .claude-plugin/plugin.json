@@ -1,6 +1,6 @@
 {
   "name": "foureyes",
-  "description": "Pairs Claude with OpenAI Codex so the model that writes your code never reviews it. Planning, building, code review and debugging — each cross-checked by a second model family in a read-only sandbox.",
+  "description": "Runs Claude and OpenAI Codex as peers at every step (approaches, specs, code review, debugging): each answers blind to the other, and each one's answer is put to the other.",
   "version": "1.6.0",
   "author": {
     "name": "Sultan1993"
