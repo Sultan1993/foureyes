@@ -172,6 +172,19 @@ test('without --ask no question is written and the recommendation is taken, its 
   assert.deepEqual(steps(s.wt, s.base0), ['docs 1', 'spec-seam 1', 'docs 2']);
 });
 
+test('the stage a model call runs in is saved to run.json before the call, so `wait` reports it', async () => {
+  const s = setup((P) => ({ ...FIXTURE, arbiter: FIX('arbiter'), writer: [written(P.spec, spec({ assume: true }))], verdicts: [verdict()] }));
+  const seen = [];
+  for (const k of ['readCall', 'writeCall', 'codexCall']) {
+    const real = s.ctx[k];
+    s.ctx[k] = (a) => { seen.push([a.stage, JSON.parse(readFileSync(join(s.ctx.runDir, 'run.json'), 'utf8')).stage]); return real(a); };
+  }
+  assert.equal(await m.specPhase(s.ctx), 'continue');
+  const at = (stage) => seen.filter(([st]) => st === stage).map(([, saved]) => saved);
+  assert.ok(at('proposals').length && at('proposals').every((x) => x === 'proposals'), JSON.stringify(seen));
+  assert.ok(at('spec-seam').length && at('spec-seam').every((x) => x === 'spec-seam'), JSON.stringify(seen));
+});
+
 test('Sol unusable leaves a Fable-only pool; Fable unusable falls back to Opus as the authoring model', async () => {
   const s = setup((P) => ({ ...FIXTURE, codexDown: true, fableDown: true, arbiter: { topic: 'note-store', survivors: [1], recommended: 1, merges: [], drops: [], retainedUnknowns: [], assumptions: [] }, writer: [written(P.spec, spec())], verdicts: [verdict()] }));
   assert.equal(await m.specPhase(s.ctx), 'continue');

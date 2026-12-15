@@ -4,14 +4,11 @@ description: >
   Cross-model adversarial code review: Claude and Codex/Astra independently review
   a diff (local branch or a GitHub PR), disagreements are refuted by the other
   model, and findings are ranked by severity + cross-model agreement. Advisory
-  (never gates or merges). A two-model upgrade over /code-review. It runs in a
-  fresh context: pass what the change is meant to do, and the spec path if there
-  is one, as text after the flags.
-context: fork
-agent: general-purpose
+  (never gates or merges). A two-model upgrade over /code-review. Pass what the
+  change is meant to do, and the spec path if there is one, as text after the
+  flags.
 model: opus
 effort: medium
-background: false
 ---
 
 # foureyes-review — cross-model code review
@@ -23,13 +20,14 @@ rest with scripts: both reviews (Claude via `claude -p`, Codex via
 the Workflow tool (its sandbox can't run Codex), and do not dispatch the reviewers
 yourself.
 
-This skill runs in its own subagent (`context: fork`) on Opus at `medium`, so the
-coordinator is the same model whoever starts it, and it judges nothing the runner
-does not already decide. `background: false` keeps the full tool set, which the
-background run below needs. A subagent cannot ask the user
-anything and does not see the conversation: everything it needs comes from the
-arguments, the repo and the PR, and every step that used to ask now stops or
-proceeds on the flags the user passed.
+This skill runs inline in the user's session, so the user sees its progress.
+`model: opus` takes effect only when the user types the slash command; otherwise
+the coordinator runs on the session's model. The owner accepted that: the
+coordinator judges nothing the runner does not already decide. It never asks the
+user anything, because this pipeline is often left unattended: every step stops
+or proceeds on the flags the user passed. What the models are told comes from the
+arguments, the repo and the PR. The INTENT is only the text after the flags; the
+conversation is not a source for it.
 
 ## Announce
 "Using foureyes-review for a two-model (Claude + Codex/Astra) code review."
@@ -151,8 +149,9 @@ node "$RUNNER" run --worktree "$WT" --base "$BASE" --head "$HEAD" --run-dir "$RU
 ```
 Then call `node "$RUNNER" wait "$RUN"` as a foreground Bash call with
 `timeout: 600000`, and call it again for as long as its exit status is 75 (still
-running; it prints the step it is on). The final message is `wait`'s output: the
-digest and the `report:` path. `wait` exits with the run's status:
+running; it prints a progress line). Post the progress line to the user as text,
+then call `wait` again. End with the digest and the `report.md` path. `wait`
+exits with the run's status:
 
 - **0** — complete: both reviews, marking and refutation all finished.
 - **3** — single-model: one family's review failed after its 3 attempts. The
@@ -178,11 +177,10 @@ reviews" and are not new.
 
 `$RUN/report.md` and `$RUN/findings.json` (every finding and what became of it:
 the record `foureyes-ledger` reads later to see which findings were acted on)
-are written by the runner. Return the digest and the `report.md` path as your
-final message: that message is all the user sees.
+are written by the runner. End with the digest and the `report.md` path.
 
 ## Step 7 — PR comments (only `--post`, PR mode)
-Posting is outward-facing, and this subagent cannot ask: the user typing `--post`
+Posting is outward-facing, and the coordinator does not ask: the user typing `--post`
 is the go-ahead. Without `--post`, post nothing, whatever the findings. With it,
 post only after exit 0 (a complete review). On exit 3 or 4 post nothing and say
 so in the final message: the user decides what to do with a single-model or

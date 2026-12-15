@@ -168,22 +168,74 @@ export async function resumeBuild(runDir, opts = {}) {
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function waitRun(runDir, timeoutMs) {
+const LABELS = {
+  workspace: 'preparing the workspace', branch: 'creating the branch', proposals: 'proposing and weighing approaches',
+  pick: 'waiting for the choice of approach', draft: 'drafting the spec', 'spec-seam': 'spec under cross-model review',
+  derive: 'deriving the task list', waves: 'implementing the tasks', 'code-seam': 'code under cross-model review',
+  final: 'running the final checks', report: 'writing the report',
+};
+const FAMILY = { claude: 'Claude', codex: 'Codex' };
+const label = (stage) => (stage ? LABELS[stage] ?? stage : 'starting');
+
+// cursor: the parsed wait.json or null; state: the parsed run.json; calls: the parsed calls.jsonl lines.
+// line is null when nothing is new.
+export function progress(cursor, state, calls) {
+  // a count above what the file holds belongs to another run of this dir: start over
+  const prev = cursor && cursor.calls <= calls.length ? cursor : null;
+  // a null entry is a complete line that did not parse: it keeps the count and prints nothing
+  const clauses = calls.slice(prev?.calls ?? 0).filter((c) => c && typeof c === 'object').map((c) => `${FAMILY[c.family] ?? c.family} ${c.role ?? c.stage}${c.task == null ? '' : ` task ${c.task + 1}`} ${c.ok ? 'done' : `try ${c.attempt} failed`} (${Math.round(c.secs)}s)`);
+  const tasks = {};
+  for (const [id, t] of Object.entries(state.tasks ?? {})) {
+    tasks[id] = t.state;
+    // pending is news only for a task seen in another state (a resume sends a cold task back)
+    if (t.state !== prev?.tasks?.[id] && (t.state !== 'pending' || prev?.tasks?.[id] !== undefined)) clauses.push(`task ${Number(id) + 1} ${t.state}`);
+  }
+  const stage = state.stage ?? null;
+  const fresh = !prev || clauses.length > 0 || stage !== prev.stage;
+  return {
+    line: fresh ? `${clauses.length ? `${clauses.join(', ')}; ` : ''}now: ${label(stage)}` : null,
+    cursor: { calls: calls.length, stage, tasks },
+  };
+}
+
+export async function waitRun(runDir, timeoutMs, { sleep: pause = sleep } = {}) {
   const dir = resolve(runDir);
   const read = () => { try { return readJson(join(dir, 'run.json')); } catch { return null; } };
+  const cursorFile = join(dir, 'wait.json');
+  const news = (s) => {
+    let cursor = null;
+    try { cursor = readJson(cursorFile); } catch { /* absent or corrupt: nothing reported yet */ }
+    let lines = [];
+    // only newline-terminated lines count: the one still being appended is read on a later poll
+    try { lines = readFileSync(join(dir, 'calls.jsonl'), 'utf8').split('\n').slice(0, -1); } catch { /* no call yet */ }
+    const calls = lines.map((l) => { try { return JSON.parse(l); } catch { return null; } });
+    return progress(cursor, s, calls);
+  };
   const t0 = Date.now();
-  let seen = false;
+  let seen = null;
+  let coalesced = false;
   for (;;) {
     let s = read();
     if (s) {
-      seen = true;
+      seen = s;
       // a runner that exits writes its final state first, so look again before calling it dead
       if (s.status === 'running' && !alive(s.pid)) s = read() ?? s;
       if (s.status === 'running' && !alive(s.pid)) return { status: 'failed', exit: EXIT.failed, report: summary(s, dir).report, reason: 'runner-died' };
       if (s.status !== 'running') return summary(s, dir);
+      const { line, cursor } = news(s);
+      if (line !== null) {
+        // one more poll, once, so calls that finish together share a line
+        if (!coalesced) { coalesced = true; await pause(250); continue; }
+        // a cursor that cannot be saved only repeats this line on the next wait
+        try { putJson(cursorFile, cursor); } catch { /* full disk or read-only run dir */ }
+        return { status: 'running', exit: EXIT.running, report: null, progress: line };
+      }
     }
-    if (Date.now() - t0 >= timeoutMs) return seen ? { status: 'running', exit: EXIT.running, report: null } : { status: 'failed', exit: EXIT.failed, report: null };
-    await sleep(250);
+    if (Date.now() - t0 >= timeoutMs) {
+      if (!seen) return { status: 'failed', exit: EXIT.failed, report: null };
+      return { status: 'running', exit: EXIT.running, report: null, progress: `no change for ${Math.floor((Date.now() - t0) / 1000)}s; now: ${label(seen.stage)}` };
+    }
+    await pause(250);
   }
 }
 
@@ -197,6 +249,7 @@ async function main(argv) {
     return EXIT.failed;
   }
   const r = cmd === 'run' ? await runBuild(o) : cmd === 'resume' ? await resumeBuild(o.runDir, o) : await waitRun(o.runDir, (o.timeout ?? 540) * 1000);
+  if (r.progress) process.stdout.write(`${r.progress}\n`);
   process.stdout.write(`RUN: ${r.status} exit=${r.exit} report=${r.report ?? '-'}\n`);
   return r.exit;
 }

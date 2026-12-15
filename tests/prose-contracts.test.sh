@@ -410,7 +410,7 @@ check "31i the report carries an outcome that build fills in" \
   'grep -q "^OUTCOME: pending" "$IV" && grep -q "OUTCOME: fixed by" "$BD"'
 check "31j round two runs the deep investigator, byte-identical but high" \
   'grep -q "foureyes-investigator-deep" "$IV" && grep -q "CODEX_CRITIC_EFFORT=high" "$IV" && [ "$(bodyof "$AG/foureyes-investigator.md")" = "$(bodyof "$AG/foureyes-investigator-deep.md")" ] && awk "/^---/{n++} n==1 && /^effort:/{print \$2}" "$AG/foureyes-investigator-deep.md" | grep -qx high'
-# The forked skill sees only its arguments; a one-line symptom throws the error text away.
+# The proposers see only what they are passed; a one-line symptom throws the error text away.
 check "31k proposers get the arguments verbatim" \
   'sed -n "/^## Step 2/,/^## Step 3/p" "$IV" | grep -q "DETAILS:"'
 check "31f the author may dispute a kill, once" \
@@ -652,6 +652,27 @@ done
 for n in no-interview no-invented-approach round-budget; do
   check "38b $n addresses /foureyes-build with a brief" \
     'grep -q "^SKILL: skills/foureyes-build/SKILL.md\$" "$HERE/pressure/scenarios/'"$n"'.txt" && grep -q "^    /foureyes-build [A-Za-z]" "$HERE/pressure/scenarios/'"$n"'.txt"'
+done
+
+echo "--- long runs show the user progress ---"
+check "39a build posts the progress line" \
+  'has "$BD" "Post the progress line to the user as text"'
+check "39b review posts the progress line" \
+  'has "$RV" "Post the progress line to the user as text"'
+# A forked skill returns only its final message.
+fm() { awk '/^---$/{n++; next} n==1' "$1"; }
+for s in "$RV" "$IV"; do
+  n=$(basename "$(dirname "$s")")
+  check "39c $n runs unforked on opus at medium" \
+    '! fm "$s" | grep -qE "^(context|agent|background):" && fm "$s" | grep -qx "model: opus" && fm "$s" | grep -qx "effort: medium"'
+  check "39d $n says it runs inline and the model note" \
+    'has "$s" "runs inline in the user'\''s session" && has "$s" "The owner accepted that"'
+done
+check "39e investigate posts a line when each step starts and finishes" \
+  'has "$IV" "Post one line to the user when each step starts and when it finishes" && p=$(awk "/^## /{f=(\$0==\"## Progress\")} f" "$IV") && (for w in preflight proposals disproof appeal scouts attacks predictions conclusion; do echo "$p" | grep -qi "$w" || exit 1; done) &&[ "$(echo "$p" | grep -o started | wc -l)" -ge 8 ] && [ "$(echo "$p" | grep -o finished | wc -l)" -ge 8 ]'
+for s in "$RV" "$IV"; do
+  check "39f $(basename "$(dirname "$s")") no longer reads as forked" \
+    '! has "$s" "context: fork" && ! has "$s" "fresh context" && ! has "$s" "nobody sees this" && ! has "$s" "this subagent"'
 done
 
 echo

@@ -123,12 +123,17 @@ export function okRefute(v) {
 // Up to ATTEMPTS tries. An answer counts only from a process that exited 0 on its own and whose first
 // JSON object passes usable(). The output is redacted before it is parsed, so no token reaches a run file or
 // the report. fn resolving to null means no call may start any more: nothing to retry.
-export async function attempt(label, fn, usable, log) {
+// record, when given, hears of every invocation that ran.
+export async function attempt(label, fn, usable, log, record) {
   for (let i = 1; i <= ATTEMPTS; i += 1) {
+    const t0 = Date.now();
     const r = await fn();
     if (!r) return null;
+    const secs = (Date.now() - t0) / 1000;
     const v = r.code === 0 && !r.signal && !r.timedOut ? firstJson(redact(r.out)) : null;
-    if (v && usable(v)) return JSON.parse(redact(JSON.stringify(v))); // \u-escaped tokens only appear once decoded
+    const ok = !!v && !!usable(v);
+    record?.({ attempt: i, ok, secs });
+    if (ok) return JSON.parse(redact(JSON.stringify(v))); // \u-escaped tokens only appear once decoded
     const how = r.timedOut ? 'timeout' : r.signal ?? `exit ${r.code}`;
     log(`${label}: try ${i} of ${ATTEMPTS} failed (${how}; ${redact((r.out || r.err).trim().split('\n')[0]).slice(0, 200)})`);
   }
@@ -240,7 +245,7 @@ const printed = (runDir, digest) => `${digest}\nreport: ${join(runDir, 'report.m
 export async function runReview(opts) {
   const runDir = resolve(String(opts.runDir ?? ''));
   const runFile = join(runDir, 'run.json');
-  const state = { pid: process.pid, started: new Date().toISOString(), step: 'review', gaps: [], unavailable: [] };
+  const state = { pid: process.pid, started: new Date().toISOString(), step: 'review', gaps: [], unavailable: [], calls: [] };
   const failed = (error) => ({ exit: EXIT.failed, status: 'failed', error, runDir, gaps: state.gaps, unavailable: state.unavailable });
   // Exclusive creation is the claim: a directory that already holds run.json is left as it is.
   try {
@@ -311,7 +316,8 @@ async function review(opts, runDir, state, save) {
       const o = { timeoutMs: Math.min(opts.callTimeoutMs ?? CALL_TIMEOUT_MS, left) };
       return family === 'claude' ? claude(AGENT[stage], input, worktree, claudeModel, o) : codex(stage, input, worktree, codexModel, o);
     };
-    const answer = await attempt([stage, family, id].filter(Boolean).join(' '), start, usable, log);
+    const record = (c) => save({ calls: [...state.calls, { stage, family, ...(id ? { id } : {}), ...c }] });
+    const answer = await attempt([stage, family, id].filter(Boolean).join(' '), start, usable, log, record);
     if (!answer) {
       down.add(family);
       gaps.push({ stage, family, ...(id ? { id } : {}) });
@@ -383,8 +389,29 @@ function parseFlags(argv) {
 
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 
-async function wait(runDir, timeoutMs) {
+const STEP_LABEL = {
+  review: 'reviewing the diff',
+  dedupe: 'marking duplicate findings',
+  refute: 'challenging single-model findings',
+  render: 'writing the report',
+};
+
+// What the run did since the cursor, as one line; line is null when nothing is new.
+export function progress(cursor, run) {
+  const calls = run.calls ?? [];
+  const clauses = calls.slice(cursor?.calls ?? 0).map((c) => `${MODEL_NAME[c.family] ?? c.family} ${[c.stage, c.id].filter(Boolean).join(' ')} ${c.ok ? 'done' : `try ${c.attempt} failed`} (${Math.round(c.secs)}s)`);
+  const line = clauses.length || run.step !== cursor?.step
+    ? `${clauses.length ? `${clauses.join(', ')}; ` : ''}now: ${STEP_LABEL[run.step] ?? run.step}`
+    : null;
+  return { line, cursor: { calls: calls.length, step: run.step ?? null } };
+}
+
+const pause = (ms) => new Promise((r) => { setTimeout(r, ms); });
+
+export async function wait(runDir, timeoutMs, { sleep = pause, out = (text) => process.stdout.write(text) } = {}) {
   const start = Date.now();
+  const cursorFile = join(runDir, 'wait.json');
+  let coalesced = false;
   const read = () => { try { return JSON.parse(readFileSync(join(runDir, 'run.json'), 'utf8')); } catch { return null; } };
   const fail = (error) => {
     let tail = '';
@@ -398,16 +425,33 @@ async function wait(runDir, timeoutMs) {
     if (gone) run = read(); // it may have finished between the read and the check
     if (run && 'exit' in run) {
       if (![EXIT.complete, EXIT.singleModel, EXIT.partial].includes(run.exit)) return fail(run.error ?? `run ended with exit ${run.exit}`);
-      process.stdout.write(printed(runDir, run.digest));
+      out(printed(runDir, run.digest));
       return run.exit;
     }
     if (gone) return fail(`the runner (pid ${run?.pid}) is gone without a result`);
     if (!run && Date.now() - start >= 30e3) return fail(`no run.json in ${runDir} after 30 seconds: the run did not start`);
+    if (run) {
+      let seen = null;
+      try { seen = JSON.parse(readFileSync(cursorFile, 'utf8')); } catch { /* none yet, or unreadable: nothing seen */ }
+      const { line, cursor } = progress(seen, run);
+      if (line !== null) {
+        // One more poll, so calls that finish together share a line; a run that ends meanwhile prints its result instead.
+        if (!coalesced) {
+          coalesced = true;
+          await sleep(2000);
+          continue;
+        }
+        // a cursor that cannot be saved only repeats this line on the next wait
+        try { writeFileSync(cursorFile, JSON.stringify(cursor)); } catch { /* full disk or read-only run dir */ }
+        out(`${line}\n`);
+        return EXIT.running;
+      }
+    }
     if (Date.now() - start >= timeoutMs) {
-      process.stdout.write(`still running: ${run ? run.step : 'starting'}\n`);
+      out(`still running: ${run ? run.step : 'starting'}\n`);
       return EXIT.running;
     }
-    await new Promise((r) => { setTimeout(r, 2000); });
+    await sleep(2000);
   }
 }
 

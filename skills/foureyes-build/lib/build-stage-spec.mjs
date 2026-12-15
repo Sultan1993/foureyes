@@ -293,6 +293,7 @@ async function fromBrief(ctx) {
 
   if (!hasStep(ctx, 'docs', 1)) {
     state.stage = 'proposals';
+    ctx.save(); // `wait` reads the stage from run.json while the proposers run
     const a = await chooseApproach(ctx, brief);
     if (a === 'paused') return 'paused';
     const { pool, arbiter, pick } = a;
@@ -340,6 +341,7 @@ async function fromBrief(ctx) {
   if (opts.skipCritics) state.sol.spec = 'skipped';
   else {
     state.stage = 'spec-seam';
+    ctx.save();
     await specSeam(ctx, { specPath: state.specPath, critiquePath: `${base()}-critique.md`, brief, topic: state.topic, needAssumptions: assumptions, session });
   }
   return derive(ctx, state.specPath);
@@ -391,6 +393,7 @@ async function handedIn(ctx) {
   else if (opts.skipCritics) state.sol.spec = 'skipped';
   else {
     state.stage = 'spec-seam';
+    ctx.save();
     await specSeam(ctx, { specPath, critiquePath, brief: null, topic: state.topic, needAssumptions: false, session: null });
   }
   return derive(ctx, specPath, [specPath]);

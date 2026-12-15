@@ -222,6 +222,107 @@ test('wait: the recorded exit once ended, 75 at its timeout while running, 2 for
   assert.equal((await m.waitRun(join(dir, 'done'), 100)).exit, 4);
 });
 
+const call = (o) => ({ stage: 'proposals', role: 'approach', task: null, family: 'codex', attempt: 1, ok: true, secs: 113.6, ...o });
+
+test('progress: every new call and task change is a clause, the label names the phase', () => {
+  const one = m.progress(null, { stage: 'proposals' }, [call()]);
+  assert.equal(one.line, 'Codex approach done (114s); now: proposing and weighing approaches');
+  assert.deepEqual(one.cursor, { calls: 1, stage: 'proposals', tasks: {} });
+  assert.equal(m.progress(one.cursor, { stage: 'proposals' }, [call()]).line, null);
+
+  const state = { stage: 'waves', tasks: { 0: { state: 'pending' }, 2: { state: 'verifying' }, 3: { state: 'writing' } } };
+  const two = m.progress(null, state, [call({ family: 'claude', role: null, stage: 'waves', task: 0, ok: false, attempt: 2, secs: 3 })]);
+  assert.equal(two.line, 'Claude waves task 1 try 2 failed (3s), task 3 verifying, task 4 writing; now: implementing the tasks');
+  assert.deepEqual(two.cursor.tasks, { 0: 'pending', 2: 'verifying', 3: 'writing' });
+
+  const ten = m.progress(one.cursor, { stage: 'proposals' }, [call(), ...Array.from({ length: 10 }, () => call({ family: 'other' }))]);
+  assert.equal(ten.line.split('other approach done (114s)').length - 1, 10);
+
+  const labels = {
+    workspace: 'preparing the workspace', branch: 'creating the branch', proposals: 'proposing and weighing approaches',
+    pick: 'waiting for the choice of approach', draft: 'drafting the spec', 'spec-seam': 'spec under cross-model review',
+    derive: 'deriving the task list', waves: 'implementing the tasks', 'code-seam': 'code under cross-model review',
+    final: 'running the final checks', report: 'writing the report', novel: 'novel',
+  };
+  for (const [stage, want] of Object.entries(labels)) assert.equal(m.progress(null, { stage }, []).line, `now: ${want}`);
+  assert.equal(m.progress(null, {}, []).line, 'now: starting');
+
+  // a task sent back to pending is news once it was seen in another state, and so is its restart
+  const w = { stage: 'waves', tasks: { 0: { state: 'writing' } } };
+  const seen = m.progress(null, w, []).cursor;
+  const back = m.progress(seen, { stage: 'waves', tasks: { 0: { state: 'pending' } } }, []);
+  assert.equal(back.line, 'task 1 pending; now: implementing the tasks');
+  assert.equal(m.progress(back.cursor, w, []).line, 'task 1 writing; now: implementing the tasks');
+  // a complete line that did not parse (null) keeps the count and prints nothing
+  const bad = m.progress(null, { stage: 'proposals' }, [null, call()]);
+  assert.equal(bad.line, 'Codex approach done (114s); now: proposing and weighing approaches');
+  assert.equal(bad.cursor.calls, 2);
+});
+
+test('wait: only newline-terminated calls count, and a cursor that cannot be saved still gives the line and 75', async () => {
+  const dir = tmp();
+  const file = (name) => join(dir, name);
+  writeFileSync(file('run.json'), JSON.stringify({ status: 'running', pid: process.pid, stage: 'proposals' }));
+  const line = JSON.stringify(call());
+  writeFileSync(file('calls.jsonl'), `not json\n${line}`); // the second line is still being appended
+  mkdirSync(file('wait.json')); // writing the cursor throws
+  const r = await m.waitRun(dir, 0, { sleep: async () => {} });
+  assert.equal(r.exit, 75);
+  assert.equal(r.progress, 'now: proposing and weighing approaches');
+  writeFileSync(file('calls.jsonl'), `not json\n${line}\n`);
+  assert.equal((await m.waitRun(dir, 0, { sleep: async () => {} })).progress, 'Codex approach done (114s); now: proposing and weighing approaches');
+});
+
+test('wait: 75 early with one progress line when something is new, and never the same event twice', async () => {
+  const dir = tmp();
+  const file = (name) => join(dir, name);
+  const live = { status: 'running', pid: process.pid, stage: 'proposals' };
+  const putState = (s) => writeFileSync(file('run.json'), JSON.stringify(s));
+  const calls = [];
+  const addCall = (o) => { calls.push(JSON.stringify(call(o))); writeFileSync(file('calls.jsonl'), `${calls.join('\n')}\n`); };
+  const cursor = () => readFileSync(file('wait.json'), 'utf8');
+  const wait = (timeout = 1) => spawnSync(process.execPath, [CLI, 'wait', '--run-dir', dir, '--timeout', String(timeout)], { encoding: 'utf8' });
+  const lines = (r) => { assert.equal(r.status, 75); return r.stdout.trim().split('\n'); };
+  const RUN = 'RUN: running exit=75 report=-';
+  const now = 'now: proposing and weighing approaches';
+  const fast = () => m.waitRun(dir, 0, { sleep: async () => {} });
+
+  putState(live);
+  assert.deepEqual(lines(wait()), [now, RUN]);
+  const first = cursor();
+  assert.deepEqual(lines(wait()), [`no change for 1s; ${now}`, RUN]);
+  assert.equal(cursor(), first);
+
+  addCall();
+  assert.equal((await fast()).progress, `Codex approach done (114s); ${now}`);
+  assert.equal((await fast()).progress, `no change for 0s; ${now}`);
+  putState({ ...live, tasks: { 0: { state: 'writing' } } });
+  assert.equal((await fast()).progress, `task 1 writing; ${now}`);
+  assert.deepEqual(JSON.parse(cursor()).tasks, { 0: 'writing' });
+  putState({ ...live, stage: 'waves', tasks: { 0: { state: 'writing' } } });
+  assert.equal((await fast()).progress, 'now: implementing the tasks');
+
+  // no cursor, a corrupt one and one past the end of calls.jsonl all report everything
+  const all = 'Codex approach done (114s), task 1 writing; now: implementing the tasks';
+  rmSync(file('wait.json'));
+  assert.deepEqual(lines(wait()), [all, RUN]);
+  for (const bad of ['{', JSON.stringify({ calls: 9, stage: 'waves', tasks: { 0: 'writing' } })]) {
+    writeFileSync(file('wait.json'), bad);
+    assert.equal((await fast()).progress, all);
+  }
+
+  // the run ends during the coalescing sleep, then stays ended with calls still unreported
+  addCall();
+  rmSync(file('wait.json'));
+  const ended = await m.waitRun(dir, 0, { sleep: async () => putState({ status: 'partial', exit: 4, pid: 1 }) });
+  assert.equal(ended.exit, 4);
+  assert.equal(ended.progress, undefined);
+  assert.ok(!existsSync(file('wait.json')));
+  const after = wait();
+  assert.equal(after.status, 4);
+  assert.equal(after.stdout, 'RUN: partial exit=4 report=-\n');
+});
+
 for (const signal of ['SIGTERM', 'SIGINT']) {
   test(`${signal} leaves no child alive, not even a claude that ignores SIGTERM`, async () => {
     const pidFile = join(tmp(), 'claude.pid');

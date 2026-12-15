@@ -288,7 +288,7 @@ const CMD=[
  {id:'0',ph:'set up',t:'Work out what you gave it',a:['coord'],
   d:'A spec file with its task list beside it is a spec; anything else is a brief, taken verbatim. The decision comes from the files, never from how you phrased the request. The coordinator asks nothing about the brief.'},
  {id:'1',ph:'set up',t:'Start the runner',a:['coord','det'],
-  d:'The coordinator starts build-run in the background and waits for it. The runner needs a clean tree, works on a branch it creates (never your default branch), and keeps its own files inside the git directory, so nothing of a run is ever an untracked file in your tree.'},
+  d:'The coordinator starts build-run in the background, waits for it and posts the progress lines the runner reports while it runs. The runner needs a clean tree, works on a branch it creates (never your default branch), and keeps its own files inside the git directory, so nothing of a run is ever an untracked file in your tree.'},
  {id:'2',ph:'explore',t:'Both models propose approaches',a:['fable','sol'],par:1,
   d:'Claude and Codex each receive your brief word for word, at the same moment, and neither sees the other’s answer. If Codex is unavailable after three attempts the run goes on with Claude alone and says so.'},
  {id:'3',ph:'decide',t:'Proposals are pooled and ranked',a:['det','sub'],
@@ -318,7 +318,7 @@ const CMD=[
  for:'Get two independent reviews of a change, and see where they disagree.',
  how:'A script, review-run, runs it: both families review the same diff blind, then each tries to knock down what only the other found. Advisory — it never merges or edits.',
  facts:['posts only with --post','~10–20 min','ends with a report'],
- sub:'Works on your current branch or any pull request. Tell it what the change is meant to do and it checks that too. A finding the other model knocks down is listed with the fact that refutes it, never silently dropped. A finding that matches an earlier review of the same branch is listed under Seen in earlier reviews.',
+ sub:'Works on your current branch or any pull request. Tell it what the change is meant to do and it checks that too. A finding the other model knocks down is listed with the fact that refutes it, never silently dropped. A finding that matches an earlier review of the same branch is listed under Seen in earlier reviews. It runs in your session and posts progress lines while it runs.',
  steps:[
  {id:'0',ph:'set up',t:'Locate the tools',a:['coord'],d:'Resolves the review-run script that does the rest, and stops if it is missing.'},
  {id:'1',ph:'gather',t:'Work out what changed',a:['det'],
@@ -340,7 +340,7 @@ const CMD=[
  for:'Find the cause of a bug, starting from almost nothing.',
  how:'Both models read the code and form theories blind, and the cheapest way to disprove each is actually run. Scouts sweep from six angles only when a round kills everything.',
  facts:['never interrupts','~15–25 min','changes no code'],
- sub:'"Login feels flaky sometimes" is a fair starting point: both models do their own reading, and a wider sweep follows when they miss. It diagnoses only; the fix is a separate decision.',
+ sub:'"Login feels flaky sometimes" is a fair starting point: both models do their own reading, and a wider sweep follows when they miss. It diagnoses only; the fix is a separate decision. It runs in your session and posts a progress line as each step starts and finishes.',
  steps:[
  {id:'0',ph:'set up',t:'Locate the tools',a:['coord'],d:'Resolves the Codex wrapper. A broken install stops here rather than looking like a model that found nothing.'},
  {id:'1',ph:'gather',t:'Restate the symptom',a:['coord'],

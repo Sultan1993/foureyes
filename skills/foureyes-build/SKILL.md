@@ -114,12 +114,13 @@ node "<RUNNER>" wait --run-dir "<RUN_DIR>" --timeout 540
 ```
 A foreground Bash call with `timeout: 600000` (10 min, the tool maximum; the 540
 seconds keep `wait` inside it). It ends with one line, `RUN: <status> exit=<n>
-report=<path|->`, and exits with that number. Call it again for as long as the
-exit status is 75.
+report=<path|->`, and exits with that number. On exit 75 its output is a progress
+line followed by that `RUN:` line. Call it again for as long as the exit status
+is 75.
 
 | exit | status | what you do and what the user hears |
 |---|---|---|
-| 75 | `running` | Not a result. Call `wait` again. |
+| 75 | `running` | Not a result. Post the progress line to the user as text, then call `wait` again. |
 | 5 | `paused` | The runner has a question. Step 3. |
 | 0 | `complete` | Every stage ran and the final pass is green on the head. Step 4. |
 | 3 | `single-model` | Complete, but a required Sol step did not run (unavailable after its attempts, or `--skip-critics`). Step 4, naming the step from the report's `## Sol`. Never present it as a cross-model build. |

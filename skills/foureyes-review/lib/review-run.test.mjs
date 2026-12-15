@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import {
   EXIT, ATTEMPTS, CALL_TIMEOUT_MS, KILL_GRACE_MS, RUN_DEADLINE_MS, PARALLEL, READ_ONLY_BASH,
   call, firstJson, okFinding, okFindings, okMarks, okRefute, attempt, agentSpec, claudeArgs, claudeEnv,
-  priorFromRuns, roundFromRuns, runReview,
+  priorFromRuns, roundFromRuns, runReview, progress, wait,
 } from './review-run.mjs';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
@@ -621,6 +621,9 @@ test('wait exits 75 while the run is still going', async () => {
   const runner = spawn(process.execPath, [RUNNER, 'run', ...s.flags], { stdio: 'ignore' });
   const exited = new Promise((r) => { runner.on('exit', r); });
   try {
+    for (let i = 0; i < 100 && !s.has('run.json'); i += 1) await sleep(100);
+    const first = await cli('wait', s.runDir);
+    assert.deepEqual([first.code, first.out, first.err], [EXIT.running, 'now: reviewing the diff\n', '']);
     const waiting = await cli('wait', s.runDir, '--timeout', '1');
     assert.deepEqual([waiting.code, waiting.out, waiting.err], [EXIT.running, 'still running: review\n', '']);
     const pids = s.calls().map((c) => c.pid);
@@ -637,6 +640,99 @@ test('wait exits 75 while the run is still going', async () => {
   } finally {
     runner.kill('SIGKILL');
   }
+});
+
+// ---- progress ----
+const done = (family, stage, secs, extra = {}) => ({ stage, family, attempt: 1, ok: true, secs, ...extra });
+
+test('progress: every new call is a clause, the label names the phase', () => {
+  const labels = {
+    review: 'reviewing the diff', dedupe: 'marking duplicate findings', refute: 'challenging single-model findings',
+    render: 'writing the report', 'some-new-step': 'some-new-step',
+  };
+  for (const [step, label] of Object.entries(labels)) {
+    assert.deepEqual(progress(null, { step, calls: [] }), { line: `now: ${label}`, cursor: { calls: 0, step } });
+    assert.doesNotMatch(label, /both|each/);
+  }
+  // one of the two reviewers has finished; a --serial run before any call is the empty case above
+  const one = { step: 'review', calls: [done('codex', 'review', 113.6)] };
+  const first = progress({ calls: 0, step: 'review' }, one);
+  assert.deepEqual(first, { line: 'Codex review done (114s); now: reviewing the diff', cursor: { calls: 1, step: 'review' } });
+  assert.equal(progress(first.cursor, one).line, null);
+  const two = { step: 'refute', calls: [...one.calls, done('claude', 'refute', 7.4, { id: 's0', attempt: 2, ok: false })] };
+  assert.equal(progress(first.cursor, two).line, 'Claude refute s0 try 2 failed (7s); now: challenging single-model findings');
+  const ten = { step: 'refute', calls: Array.from({ length: 10 }, (_, i) => done('claude', 'refute', 1, { id: `s${i}` })) };
+  assert.equal(progress(null, ten).line, `${ten.calls.map((c) => `Claude refute ${c.id} done (1s)`).join(', ')}; now: challenging single-model findings`);
+});
+
+test('wait: 75 early with one progress line when something is new, and never the same event twice', async () => {
+  // a run dir whose "runner" is this process, so it is alive; no model is called
+  const live = (name, state) => {
+    const dir = join(TMP, name);
+    mkdirSync(dir);
+    const set = (patch) => writeFileSync(join(dir, 'run.json'), JSON.stringify(Object.assign(state, patch)));
+    set({ pid: process.pid });
+    const go = async (timeoutMs, during = () => {}) => {
+      const printedText = [];
+      const slept = [];
+      const code = await wait(dir, timeoutMs, { sleep: async (ms) => { slept.push(ms); during(set); }, out: (t) => printedText.push(t) });
+      return { code, out: printedText.join(''), slept };
+    };
+    const cursor = () => JSON.parse(readFileSync(join(dir, 'wait.json'), 'utf8'));
+    return { dir, set, go, cursor };
+  };
+
+  const a = live('wait-a', { step: 'review', calls: [] });
+  assert.deepEqual(await a.go(60e3), { code: EXIT.running, out: 'now: reviewing the diff\n', slept: [2000] });
+  assert.deepEqual(a.cursor(), { calls: 0, step: 'review' });
+  a.set({ calls: [done('codex', 'review', 5)] });
+  assert.equal((await a.go(60e3)).out, 'Codex review done (5s); now: reviewing the diff\n');
+  a.set({ step: 'dedupe' });
+  assert.equal((await a.go(60e3)).out, 'now: marking duplicate findings\n');
+  const quiet = await a.go(0);
+  assert.deepEqual([quiet.code, quiet.out], [EXIT.running, 'still running: dedupe\n']);
+
+  // calls already there on the first wait; a corrupt cursor counts as none
+  const b = live('wait-b', { step: 'review', calls: [done('claude', 'review', 1), done('codex', 'review', 2)] });
+  const all = 'Claude review done (1s), Codex review done (2s); now: reviewing the diff\n';
+  assert.equal((await b.go(60e3)).out, all);
+  writeFileSync(join(b.dir, 'wait.json'), '{"calls":');
+  assert.equal((await b.go(60e3)).out, all);
+
+  // an ended run wins, whether it is found at once or after the coalescing sleep
+  const end = { step: 'done', exit: EXIT.partial, digest: 'the digest' };
+  const c = live('wait-c', { step: 'review', calls: [done('claude', 'review', 1)], ...end });
+  assert.deepEqual(await c.go(60e3), { code: EXIT.partial, out: `the digest\nreport: ${join(c.dir, 'report.md')}\n`, slept: [] });
+  const d = live('wait-d', { step: 'review', calls: [done('claude', 'review', 1)] });
+  assert.deepEqual(await d.go(60e3, (set) => set(end)), { code: EXIT.partial, out: `the digest\nreport: ${join(d.dir, 'report.md')}\n`, slept: [2000] });
+  assert.deepEqual([existsSync(join(c.dir, 'wait.json')), existsSync(join(d.dir, 'wait.json'))], [false, false]);
+
+  // a cursor that cannot be saved still gives the line and 75
+  const e = live('wait-e', { step: 'review', calls: [] });
+  mkdirSync(join(e.dir, 'wait.json'));
+  assert.deepEqual(await e.go(60e3), { code: EXIT.running, out: 'now: reviewing the diff\n', slept: [2000] });
+});
+
+test('calls in run.json: one entry per invocation that ran, none for a skipped one', async () => {
+  const entries = (s, family, stage) => s.read('run.json').calls.filter((c) => c.family === family && c.stage === stage);
+  const bare = (list) => list.map(({ secs, ...c }) => { assert.ok(typeof secs === 'number' && secs >= 0); return c; });
+
+  const retried = scenario({ 'codex.review': [FAIL, found()] });
+  assert.equal((await retried.run()).exit, EXIT.complete);
+  assert.deepEqual(bare(entries(retried, 'codex', 'review')), [
+    { stage: 'review', family: 'codex', attempt: 1, ok: false }, { stage: 'review', family: 'codex', attempt: 2, ok: true },
+  ]);
+  assert.equal(retried.read('run.json').calls.length, 3);
+
+  // the family is down after s0: s1 and s2 are never asked
+  const down = scenario({ 'claude.review': found('a1', 'a2', 'a3'), 'codex.refute': FAIL });
+  assert.equal((await down.run({ serial: true })).exit, EXIT.partial);
+  assert.deepEqual(bare(entries(down, 'codex', 'refute')), [1, 2, 3].map((n) => ({ stage: 'refute', family: 'codex', id: 's0', attempt: n, ok: false })));
+
+  const late = scenario();
+  assert.equal((await late.run({ deadlineMs: 0 })).exit, EXIT.failed);
+  assert.deepEqual(late.read('run.json').calls, []);
+  await attempt('x', async () => null, () => true, () => {}, () => assert.fail('nothing ran'));
 });
 
 // ---- history ----
