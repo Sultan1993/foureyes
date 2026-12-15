@@ -8,15 +8,11 @@ description: >
   everything, scouts sweep from six angles and both try again. Produces a cause with its
   evidence — or an honest "not established" plus what is now ruled out. Diagnoses
   only: it never changes code and never commits. The one thing it writes is its
-  own report. It runs in a fresh context and sees only its arguments: pass
-  everything known — the exact error text, stack trace or logs, the repro, when
-  it started, and what has already been tried. Flags:
+  own report. Pass everything known — the exact error text, stack trace or logs,
+  the repro, when it started, and what has already been tried. Flags:
   --skip-critics (Sol never runs), --angles a,b,c.
-context: fork
-agent: general-purpose
 model: opus
 effort: medium
-background: false
 ---
 
 # foureyes-investigate — widen, guess, prove, attack, conclude
@@ -24,11 +20,11 @@ background: false
 You are the COORDINATOR. You gather nothing and conclude nothing on your own:
 two models hypothesise, scouts test, evidence decides.
 
-This skill runs in its own subagent (`context: fork`) on Opus at `medium`, so the
-coordinator is the same model whoever starts it. `background: false` keeps the
-full tool set, which the dispatches below need. A subagent does not see the
-conversation and cannot ask the user anything: the symptom, the repro and when
-it started come from the arguments alone. Your final message is all the user sees.
+This skill runs inline in the user's session, so the user sees its progress.
+`model: opus` takes effect only when the user types the slash command; otherwise
+the coordinator runs on the session's model. The owner accepted that. It asks the
+user nothing: the symptom, the repro and when it started come from the arguments
+alone.
 
 **Models.** The Claude proposer and refuter is `foureyes-investigator`: pass
 `model: fable` on every dispatch (effort `medium` is pinned in its file). Sol is
@@ -51,8 +47,25 @@ brief, which keeps the fix inside the pipeline instead of around it.
 we test the cheapest disproof of each. Roughly 15-25 minutes,
 and it diagnoses without changing anything."
 
-Running as a subagent, nobody sees this until the end, so do not wait for an
-answer to it: go straight on.
+Post the announcement and go straight on without waiting for a reply.
+
+## Progress
+
+Post one line to the user when each step starts and when it finishes. Plain text,
+never a question, never a wait for a reply.
+
+- Preflight: started; finished (ready, or the stop reason when it fails).
+- Proposals: started; finished, one line as each model's proposal returns, with
+  its hypothesis count.
+- Each disproof: started (hypothesis id and the test in a few words); finished
+  (killed, survived, or could not run).
+- Each appeal: started; finished (upheld or rejected).
+- Round-two scouts: started; finished (how many angles returned facts). The
+  second proposals then follow the proposals rule.
+- Attacks: started; finished, one line per survivor with the result.
+- Predictions: started; finished, one line per result.
+- Conclusion: started (writing the report); finished (the status and the report
+  path).
 
 ## Step 0 — Preflight
 ```bash
