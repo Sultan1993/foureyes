@@ -3,10 +3,23 @@ import assert from 'node:assert/strict';
 import * as m from './build-exec.mjs';
 
 test('build-exec exports its contract names', () => {
-  for (const n of ["FIX_ROUNDS", "REVIEW_ROUNDS", "TIER", "resolveModel", "schedule", "composeBrief", "strayPaths", "stepsDone", "okImplementer", "okReview", "reviewPassed", "okGate", "okFix", "surfacePaths", "renderReport", "exitOf"]) assert.ok(n in m, n);
+  for (const n of ["FIX_ROUNDS", "REVIEW_ROUNDS", "TIER", "resolveModel", "schedule", "composeBrief", "strayPaths", "stepsDone", "okImplementer", "okReview", "reviewPassed", "okGate", "okFix", "surfacePaths", "renderReport", "exitOf", "sameCriterion"]) assert.ok(n in m, n);
 });
 
 const fence = o => '```json:metadata\n' + JSON.stringify(o) + '\n```';
+
+// FitJournal, 2026-12-15: 21 of 30 reviews were thrown away because the reviewer quoted the criteria from the
+// spec's markdown (code marks, quotes) and the task list holds them plain.
+test('a criterion quoted back with code marks, emphasis or quotes is the same criterion; another text is not', () => {
+  const crit = ['SignOut dispatched while isGuest is true emits nothing', 'Shows a Delete all data row with android:allowBackup=true'];
+  const ac = (texts) => texts.map((criterion) => ({ criterion, proven: true, evidence: 'test X' }));
+  const v = { spec: 'pass', quality: 'approved', findings: [], ac: ac(['`SignOut` dispatched while `isGuest` is true emits nothing', 'Shows a **"Delete all data"** row with  `android:allowBackup=“true”`']) };
+  assert.equal(m.okReview(v, crit), true);
+  assert.equal(m.reviewPassed(v, crit), true);
+  assert.equal(m.okGate({ ac: v.ac }, crit), true);
+  assert.equal(m.okReview({ ...v, ac: ac(['SignOut dispatched while isGuest is false emits nothing', crit[1]]) }, crit), false);
+  assert.equal(m.okReview({ ...v, ac: ac([crit[0], crit[0]]) }, crit), false);
+});
 const T = (id, files, blockedBy = [], extra = {}) => ({
   id, subject: `Task ${id + 1}`, blockedBy, status: extra.status,
   description: `### Task ${id + 1}\n\n${fence({ files, modelTier: extra.tier ?? 'standard', verifyCommand: 'x', acceptanceCriteria: ['a'], ...(extra.model ? { model: extra.model } : {}) })}`,
@@ -32,7 +45,7 @@ test('schedule: an open mirror task counts as done (its commits are on the branc
 });
 
 test('resolveModel: pin wins, unknown tier is standard', () => {
-  assert.equal(m.resolveModel(T(0, ['a'], [], { tier: 'frontier' })), 'fable');
+  assert.equal(m.resolveModel(T(0, ['a'], [], { tier: 'frontier' })), 'opus');
   assert.equal(m.resolveModel(T(0, ['a'], [], { tier: 'frontier', model: 'opus' })), 'opus');
   assert.equal(m.resolveModel(T(0, ['a'], [], { tier: 'weird' })), 'sonnet');
 });

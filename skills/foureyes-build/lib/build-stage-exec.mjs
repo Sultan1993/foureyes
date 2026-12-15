@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { PARALLEL } from '../../foureyes-review/lib/review-run.mjs';
 import { parseTasks, normalizePath } from './plan-viz.mjs';
 import {
-  FIX_ROUNDS, REVIEW_ROUNDS, TIER, resolveModel, schedule, composeBrief, strayPaths, stepsDone, okImplementer, okReview, reviewPassed, okGate,
+  FIX_ROUNDS, REVIEW_ROUNDS, TIER, resolveModel, schedule, composeBrief, strayPaths, stepsDone, okImplementer, okReview, reviewPassed, okGate, sameCriterion,
 } from './build-exec.mjs';
 import { BuildError, EXIT } from './build-core.mjs';
 
@@ -384,7 +384,7 @@ async function gate(ctx, env, t) {
   });
   if (ctx.stopping()) return;
   if (v) ctx.write(`task-${t.n}.review.json`, `${JSON.stringify(v, null, 2)}\n`);
-  const proven = !!v && t.criteria.every((c) => v.ac.find((a) => a.criterion === c).proven);
+  const proven = !!v && t.criteria.every((c) => v.ac.find((a) => sameCriterion(a.criterion, c)).proven);
   set(ctx, t, proven ? 'completed' : 'open', proven ? null : v ? 'the gate output does not show every criterion' : 'no usable gate review after 3 attempts');
 }
 

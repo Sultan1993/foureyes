@@ -4,9 +4,9 @@
 // Read from ctx.opts: skipCritics, codeRounds, serial, barrier, barrierOutput (string[]).
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
-import { PARALLEL, okRefute } from '../../foureyes-review/lib/review-run.mjs';
+import { okRefute } from '../../foureyes-review/lib/review-run.mjs';
 import { parseTasks, normalizePath } from './plan-viz.mjs';
-import { FIX_ROUNDS, TIER, schedule, composeBrief, strayPaths, stepsDone, okFix, okGate, surfacePaths, renderReport, exitOf } from './build-exec.mjs';
+import { FIX_ROUNDS, TIER, schedule, composeBrief, strayPaths, stepsDone, okFix, okGate, surfacePaths, renderReport, exitOf, sameCriterion } from './build-exec.mjs';
 import { BuildError, EXIT, docPaths, isIgnored } from './build-core.mjs';
 import { DIFF_ARGS, tidyBase, parsePieces, okPlan, buildHistory, checkHistory } from './build-tidy.mjs';
 import { critiqueBlock, parseVerdict, upsertBlock } from './build-plan.mjs';
@@ -50,11 +50,6 @@ const taskFiles = (ctx, env) => [...new Set(env.tasks.filter((t) => t.files.leng
 const headNow = (ctx) => ctx.git(['rev-parse', 'HEAD']).out.trim();
 const steps = (ctx) => stepsDone(ctx.git(['log', '--format=commit %H%n%B', `${ctx.state.baseSha}..HEAD`]).out, ctx.state.id);
 const nextN = (ctx, kind) => steps(ctx).filter((s) => s.kind === kind && s.task === null).length + 1;
-
-async function pool(items, fn) {
-  const queue = [...items];
-  await Promise.all(Array.from({ length: Math.min(PARALLEL, queue.length) }, async () => { while (queue.length) await fn(queue.shift()); }));
-}
 
 // ---- the tree ----
 const changedAmong = (ctx, paths) => strayPaths(ctx.git(['status', '--porcelain', '-uall', '--', ...paths]).out, [], []).map(normalizePath);
@@ -129,19 +124,24 @@ async function fix(ctx, env, survivors, files) {
   return all('open');
 }
 
+// One answer per finding, each carrying the finding's i.
+const okChecks = (x, is) => !!x && Array.isArray(x.checks) && x.checks.length === is.length
+  && is.every((i) => x.checks.filter((c) => c?.i === i && okRefute(c)).length === 1);
+
+// All of a round's findings in one call, on Opus: one reading of the change instead of one per finding.
 async function refute(ctx, rec, heavies) {
-  const checks = [];
-  await pool(heavies, async (f) => {
-    const v = await ctx.readCall({
-      stage: 'code-seam', role: 'fact-check', agent: 'foureyes-refute-critic', model: TIER.frontier.model, validate: okRefute,
-      input: `WORKTREE: ${ctx.worktree}\nBASE_SHA: ${ctx.state.baseSha}\nHEAD_SHA: ${rec.head}\n${runnerOwned(ctx.state)}FINDING: ${JSON.stringify(f)}\n`,
-    });
-    const fact = String(v?.fact ?? '').trim();
-    const refuted = !!(v?.refuted && fact);
-    // confirmed but rated Minor: a latent defect nothing reaches yet. Listed, never sent to the fixer.
-    checks.push({ i: f.i, refuted, latent: !refuted && v?.severity === 'Minor', reason: v ? `${v.reason}${fact ? ` Fact: ${fact}` : ''}` : 'fact-check unavailable after 3 attempts' });
+  if (!heavies.length) return [];
+  const v = await ctx.readCall({
+    stage: 'code-seam', role: 'fact-check', agent: 'foureyes-refute-critic', model: 'opus', validate: (x) => okChecks(x, heavies.map((f) => f.i)),
+    input: `WORKTREE: ${ctx.worktree}\nBASE_SHA: ${ctx.state.baseSha}\nHEAD_SHA: ${rec.head}\n${runnerOwned(ctx.state)}FINDINGS: ${JSON.stringify(heavies)}\n`,
   });
-  return checks.sort((a, b) => a.i - b.i);
+  return heavies.map((f) => {
+    const c = v?.checks.find((x) => x.i === f.i);
+    const fact = String(c?.fact ?? '').trim();
+    const refuted = !!(c?.refuted && fact);
+    // confirmed but rated Minor: a latent defect nothing reaches yet. Listed, never sent to the fixer.
+    return { i: f.i, refuted, latent: !refuted && c?.severity === 'Minor', reason: c ? `${c.reason}${fact ? ` Fact: ${fact}` : ''}` : 'fact-check unavailable after 3 attempts' };
+  }).sort((a, b) => a.i - b.i);
 }
 
 // Resolves false when the run is stopping.
@@ -243,7 +243,7 @@ async function reviewGate(ctx, env, t, r) {
     input: [`# Gate review of Task ${t.n} (gate mode: the task has no files)`, composeBrief(env.spec, t, env.specPath), `## The Verify evidence\n\n${evidence(r.command, r)}`].join('\n\n'),
   });
   if (v) ctx.write(`task-${t.n}.review.json`, `${JSON.stringify(v, null, 2)}\n`);
-  const proven = !!v && t.criteria.every((c) => v.ac.find((a) => a.criterion === c).proven);
+  const proven = !!v && t.criteria.every((c) => v.ac.find((a) => sameCriterion(a.criterion, c)).proven);
   set(ctx, t, proven ? 'completed' : 'open', proven ? null : v ? 'the gate output does not show every criterion' : 'no usable gate review after 3 attempts');
 }
 
@@ -478,7 +478,7 @@ async function rewrite(ctx, raw) {
     if (parsed.pieces.length) {
       step = 'no-plan';
       plan = await ctx.readCall({
-        stage: 'tidy', role: 'history-plan', agent: 'foureyes-history-editor', model: TIER.frontier.model, validate: (x) => okPlan(x, parsed.pieces),
+        stage: 'tidy', role: 'history-plan', agent: 'foureyes-history-editor', model: 'opus', validate: (x) => okPlan(x, parsed.pieces),
         input: ['# History plan',
           `WORKTREE: ${ctx.worktree}\nBASE_SHA: ${base}\nRAW_HEAD_SHA: ${rawHead}\nSPEC_PATH: ${state.specPath}\nTASKS_PATH: ${state.specPath}.tasks.json`,
           `TASKS:\n${Object.entries(raw.tasks ?? {}).map(([id, t]) => `${Number(id) + 1}. ${t.subject}`).join('\n')}`,

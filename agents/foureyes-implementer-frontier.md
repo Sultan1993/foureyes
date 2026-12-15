@@ -10,7 +10,7 @@ description: >
   touches a file outside its own Files list — the runner runs Verify and
   commits. The runner passes the model per the task's modelTier.
 tools: Read, Grep, Glob, Edit, Write, WebSearch
-effort: medium
+effort: high
 ---
 
 <!-- Vendored from superpowers' subagent-driven-development implementer prompt

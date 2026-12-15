@@ -249,7 +249,7 @@ node build-run.mjs wait   --run-dir <dir> [--timeout <seconds>]
     agents and changed on the branch, and `cost` the wall time and the Claude and
     Codex call counts. `parentBranch` is in `run.json`, not here.
 - **Unattended defaults.** No question is asked: the recommended approach is taken;
-  a Claude frontier model that is unavailable is replaced by Opus, recorded; a
+  a Fable call (proposing, drafting) that is unavailable is replaced by Opus, recorded; a
   Codex step that is unavailable after three attempts degrades the run to exit 3; a
   check that needs a login fails as a check and is listed open; the finish is "leave
   the branch".
@@ -406,7 +406,9 @@ Round budgets come from `--spec-rounds` and `--code-rounds`. Called on its own,
 
 Claude-side effort is pinned per role in each agent's frontmatter, because the
 Agent tool has no effort parameter: mechanical and standard work runs on Sonnet at
-medium, design judgement on Fable, also at medium.
+medium, design judgement (frontier-tier tasks, and fixes of Codex's findings) on
+Opus at high. Codex's findings are fact-checked by Opus at medium, all of a
+round's findings in one call, and the history plan runs on Opus at medium.
 
 Specs are drafted on Claude's frontier model. If it is unavailable — a
 spent quota, most often — drafting falls back to Opus and says so in the

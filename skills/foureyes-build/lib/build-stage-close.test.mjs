@@ -34,14 +34,19 @@ export function claude(call) {
   const s = script();
   const head = call.stdin.split('\n')[0];
   const kind = /^# History plan/.test(head) ? 'plan' : /^# Code seam fix/.test(head) ? 'fix' : /^WORKTREE:/.test(head) ? 'refute' : /^# Gate/.test(head) ? 'gate' : /^# Repair/.test(head) ? 'repair' : /^# Review/.test(head) ? 'review' : 'other';
-  const step = kind === 'refute' ? ((s.refute ?? []).find((r) => call.stdin.includes(r.when)) ?? {}) : (s[kind] ?? [])[count(kind)] ?? {};
-  if (kind === 'refute') count(kind);
+  const step = kind === 'refute' ? {} : (s[kind] ?? [])[count(kind)] ?? {};
+  if (kind === 'refute') {
+    // one call checks the round's FINDINGS list: each finding gets the scripted answer its text matches
+    count(kind);
+    const fs = JSON.parse(/^FINDINGS: (.*)$/m.exec(call.stdin)[1]);
+    const one = (f) => ((s.refute ?? []).find((r) => JSON.stringify(f).includes(r.when)) ?? {}).out ?? { refuted: false, confirmed: true, reason: 'real', severity: 'Important' };
+    return { out: { checks: fs.map((f) => ({ i: f.i, ...one(f) })) } };
+  }
   // the plan call: snap copies a file (run.json) while the call is in flight, git runs commands in the worktree
   if (step.snap) writeFileSync(dir + '/snap.json', readFileSync(step.snap, 'utf8'));
   for (const a of step.git ?? []) spawnSync(process.env.FAKES_REAL_GIT || 'git', a, { cwd: call.cwd });
   const out = step.out ?? (kind === 'fix' ? { status: 'DONE', summary: 's', concerns: [], dispositions: [{ finding: 1, disposition: 'fixed', note: 'n' }] }
-    : kind === 'refute' ? { refuted: false, confirmed: true, reason: 'real', severity: 'Important' }
-      : kind === 'review' ? { spec: 'pass', quality: 'approved', findings: [], ac: [] } : kind === 'gate' ? { ac: [] } : { status: 'DONE', summary: 's', concerns: [], needs: '' });
+    : kind === 'review' ? { spec: 'pass', quality: 'approved', findings: [], ac: [] } : kind === 'gate' ? { ac: [] } : { status: 'DONE', summary: 's', concerns: [], needs: '' });
   return { out, writes: step.writes };
 }
 `;
@@ -167,7 +172,12 @@ test('a refuted finding is logged rejected and never reaches the fixer; a surviv
     },
   });
   await m.closePhase(fx.ctx);
-  assert.equal(fx.n('refute'), 2);
+  // both findings in one fact-check call, on Opus
+  assert.equal(fx.n('refute'), 1);
+  const checks = fx.calls().filter((c) => c.name === 'claude' && c.stdin.startsWith('WORKTREE:'));
+  assert.equal(checks.length, 1);
+  assert.match(checks[0].argv.join(' '), /--model opus/);
+  assert.ok(checks[0].stdin.includes('a1 is wrong') && checks[0].stdin.includes('a1 is odd'));
   assert.equal(fx.n('fix'), 1);
   const log = fx.read('docs/spec-critique.md');
   assert.match(log, /- \[Important\] rejected — a1 is wrong/);
