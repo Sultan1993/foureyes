@@ -152,6 +152,8 @@ listed under "Seen in earlier reviews", and from a branch's third review on, Min
 findings are no longer listed. Both reviewers run as Fable and GPT-6.3 Astra, at
 medium (`--claude-model`, `--codex-model`). Advisory throughout: it never merges, never edits, and posts
 pull request comments only when you pass `--post`, and only after a complete review (exit 0).
+It runs in your session and posts progress lines while the review runs; what
+finishes in the last seconds appears only in the report.
 
 ### /foureyes-investigate
 
@@ -171,7 +173,8 @@ report keeps an outcome line, filled in when the fix lands, so you can see how
 often a diagnosis was right.
 
 You get a cause with the evidence that proves it, or an honest `NOT ESTABLISHED`
-plus everything now ruled out. It diagnoses only: it changes no code.
+plus everything now ruled out. It diagnoses only: it changes no code. It runs in
+your session and posts a progress line as each step starts and finishes.
 
 ## Running build without a person
 
@@ -188,9 +191,11 @@ node build-run.mjs wait   --run-dir <dir> [--timeout <seconds>]
 
 - `run` starts a run. `resume` carries on a killed or interrupted run, or a paused
   one, from its commits; on a run that already finished it only prints the `RUN:`
-  line. `wait` blocks until the run ends or the timeout passes (`--timeout`, default
-  540 seconds), prints
-  `RUN: <status> exit=<n> report=<path|->` and exits with that number.
+  line. `wait` blocks until the run ends, something new happens (a finished model
+  call, a stage change, a task state change) or the timeout passes (`--timeout`,
+  default 540 seconds). It prints
+  `RUN: <status> exit=<n> report=<path|->` and exits with that number; on exit 75
+  it prints a progress line before the `RUN:` line.
 - **The run dir** must not exist and must lie outside the worktree's working files
   (the skill uses `<git dir>/foureyes-build/<id>`). A path inside them exits 2. The
   runner writes nothing untracked into your tree.
@@ -208,7 +213,7 @@ node build-run.mjs wait   --run-dir <dir> [--timeout <seconds>]
   | 4 | partial: commits exist and something is open (a failed, skipped or open task, a failed gate, a finding left open, no green pass on the head) |
   | 2 | failed: nothing to place; `run.json` has the `reason` |
   | 5 | paused: the runner wrote `question.json` and waits for `resume --answer-file` (only with `--ask approach`) |
-  | 75 | `wait` only: still running, call it again |
+  | 75 | `wait` only: still running; it printed a progress line, call it again |
 
   Precedence is 2, 4, 3, 0.
 - **`report.json`** (next to `report.md` in the run dir) is what a caller reads. Its
