@@ -439,3 +439,42 @@ test('a run killed after staging docs 1 resumes: its own approaches file is not 
   assert.deepEqual(steps(s.wt, s.base0), ['docs 1', 'docs 2']);
   assert.equal(sh(s.wt, 'status', '--porcelain', '--untracked-files=all'), '');
 });
+
+// ---- a repository that git-ignores the doc folder ----
+const ignoring = (wt) => { writeFileSync(join(wt, '.gitignore'), 'docs/foureyes/\n'); sh(wt, 'add', '.gitignore'); sh(wt, 'commit', '-q', '-m', 'ignore docs'); };
+const ARB1 = { topic: 'note-store', survivors: [1], recommended: 1, merges: [], drops: [], retainedUnknowns: [], assumptions: [] };
+
+test('a brief run in a repository that ignores the doc folder commits the spec, approaches file and mirror', async () => {
+  const s = setup((P) => ({ ...FIXTURE, arbiter: ARB1, writer: [written(P.spec, spec())] }), { skipCritics: true }, { before: ignoring });
+  assert.equal(await m.specPhase(s.ctx), 'continue');
+  assert.deepEqual(sh(s.wt, 'ls-tree', '-r', '--name-only', 'HEAD', '--', 'docs').split('\n').sort(), [s.P.approaches, s.P.spec, s.P.mirror].sort());
+  assert.equal(sh(s.wt, 'status', '--porcelain', '--untracked-files=all'), '');
+});
+
+test('a brief run stops with path-collision when a doc path already exists on disk, ignored', async () => {
+  for (const key of ['spec', 'approaches', 'critique', 'mirror']) {
+    const s = setup((P) => ({ ...FIXTURE, arbiter: ARB1, writer: [written(P.spec, spec())] }), { skipCritics: true }, { before: ignoring });
+    const abs = join(s.wt, s.P[key]);
+    mkdirSync(join(abs, '..'), { recursive: true });
+    writeFileSync(abs, 'SENTINEL');
+    assert.equal(await m.specPhase(s.ctx), 'stop', key);
+    assert.equal(s.ctx.state.reason, 'path-collision', key);
+    // an early failure's terminal run.json still carries the raw history
+    assert.deepEqual(JSON.parse(readFileSync(join(s.ctx.runDir, 'run.json'), 'utf8')).history, { state: 'raw', reason: null, rawRef: null, rawHead: null, commits: [], single: null }, key);
+    assert.equal(readFileSync(abs, 'utf8'), 'SENTINEL', key);
+    assert.equal(sh(s.wt, 'rev-parse', 'HEAD'), s.base0, key);
+    assert.equal(calls(s, 'claude').filter((c) => c.stdin.startsWith('ASSIGNMENT: A (draft)')).length, 0, key);
+  }
+});
+
+test('a resumed brief run whose own draft is on disk is no path-collision', async () => {
+  const s = setup((P) => ({ ...FIXTURE, arbiter: ARB1, writer: [written(P.spec, spec()), written(P.spec, spec())] }), { skipCritics: true }, { before: ignoring });
+  const real = s.ctx.commit;
+  s.ctx.commit = (a) => { if (a.kind === 'docs' && a.n === 1) throw new Error('killed'); return real(a); };
+  await assert.rejects(m.specPhase(s.ctx), /killed/);
+  assert.ok(existsSync(join(s.wt, s.P.spec)));
+  s.ctx.close();
+  const ctx = loadRun(s.ctx.runDir, { env: s.env });
+  assert.equal(await m.specPhase(ctx), 'continue');
+  assert.deepEqual(steps(s.wt, s.base0), ['docs 1', 'docs 2']);
+});

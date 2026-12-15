@@ -126,6 +126,16 @@ judgement go to a larger one. Each task is checked, committed on its own and
 reviewed on its own — then Codex sees the whole change together, which is the first
 time anyone does. It works on a branch and never merges or pushes without asking.
 
+The branch you get back reads like one a person made. Those step commits are the
+run's working record; when a run ends complete, a model reads them and plans the
+branch as a series of clean commits — review fixes folded into what they fix,
+bookkeeping commits gone, churn shown only in its final form. The runner builds
+the commits from the final diff and moves the branch only when the new head holds
+exactly the code that was verified. The raw step commits stay at
+`refs/foureyes/raw/<run id>`. A partial or failed run keeps its raw history. The
+spec docs become one `docs(spec)` commit; a repository that git-ignores
+`docs/foureyes` can still run a build, and there they are left out of the branch.
+
 Flags: `--skip-critics` (Codex never runs; nothing crosses model families and the
 run ends with exit 3), `--serial` (one task at a time), `--spec-only`,
 `--spec-rounds <1-5>` (default 2), `--code-rounds <1|2>`, `--barrier <cmd>`
@@ -219,9 +229,14 @@ node build-run.mjs wait   --run-dir <dir> [--timeout <seconds>]
 - **`report.json`** (next to `report.md` in the run dir) is what a caller reads. Its
   fields are `status`, `exit` and `reason`; `branch`, `baseSha`, `headSha`,
   `verifiedSha` and `reviewedSha`; `sol`; `tasks`; `open`; `verification`;
-  `defaults`; `surfaces`; and `cost`.
+  `defaults`; `surfaces`; `cost`; and `history`.
   - `verifiedSha` is the head an all-green final pass ran on. The run is verified
-    only when it equals `headSha`. `reviewedSha` is the head Codex last saw.
+    only when it equals `headSha`, or, on a tidied history, `history.rawHead` (the
+    same code). `reviewedSha` is the head Codex last saw.
+  - `history` says what became of the commits: `state` is `tidied` or `raw`, with
+    the `reason` when a rewrite was given up, the raw ref and raw head, and the new
+    `commits`. Only the head of a tidied history was verified; the commits before
+    it were never built or tested on their own.
   - `sol` holds the state of each Codex step (`proposal`, `spec`, `code`: `ran`,
     `skipped`, `unavailable` or `not-required`).
   - `tasks` has one entry per task: `n`, `subject`, `state`, `commits`, and `ac`,

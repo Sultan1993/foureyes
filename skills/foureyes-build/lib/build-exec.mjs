@@ -165,7 +165,7 @@ export function surfacePaths(files) {
   return files.map(normalizePath).filter(f => SURFACE.test(f));
 }
 
-const HEADINGS = ['Result', 'Tasks', 'Verification', 'Acceptance criteria', 'Sol', 'Open', 'Instruction surfaces changed', 'Assumptions and defaults taken'];
+const HEADINGS = ['Result', 'Tasks', 'Verification', 'Acceptance criteria', 'Sol', 'Open', 'Instruction surfaces changed', 'Assumptions and defaults taken', 'History'];
 
 export function renderReport(run) {
   const ev = id => { const e = run.evidence?.[id]; return Array.isArray(e) ? e : (e?.ac ?? []); };
@@ -182,19 +182,34 @@ export function renderReport(run) {
     baseSha: run.baseSha ?? null, headSha: run.headSha ?? null, verifiedSha: run.verifiedSha ?? null, reviewedSha: run.reviewedSha ?? null,
     sol: run.sol ?? {}, tasks, open: run.open ?? [], verification: run.verification ?? [],
     defaults: run.defaults ?? [], surfaces: run.surfaces ?? [], cost,
+    history: run.history ?? { state: 'raw', reason: null, rawRef: null, rawHead: null, commits: [], single: null },
   };
+  const h = json.history;
+  const tidied = h.state === 'tidied';
+  const short = x => String(x ?? '-').slice(0, 7);
+  const recovery = h.reason?.startsWith('recovery-needed:');
+  const history = [
+    `- state: ${h.state}`,
+    ...(tidied || h.rawRef ? [`- raw ref: ${h.rawRef ?? '-'}`] : []),
+    ...(tidied ? [`- raw head: ${h.rawHead ?? '-'}`, ...(h.commits ?? []).map(c => `- ${short(c.sha)} ${c.subject}`),
+      `Only the head was verified, as ${short(h.rawHead)} with the same code; the commits before it were never built or tested on their own.`] : []),
+    ...(h.reason && !tidied ? [`- history kept raw: ${h.reason}`] : []),
+    ...(recovery && tidied ? [`- ${h.reason}`] : []),
+    ...(typeof h.single === 'string' && h.single ? [`- single commit: ${h.single}`] : []),
+  ].join('\n');
   const list = (xs, f) => (xs.length ? xs.map(f).join('\n') : '- none');
   const acLine = a => `AC: ${a.criterion} — ${a.proven && a.evidence?.trim() ? `PROVEN BY ${a.evidence}` : 'UNPROVEN'}`;
   const sec = [
     [...['status', 'exit', 'reason', 'branch', 'baseSha', 'headSha', 'verifiedSha', 'reviewedSha'].map(k => `- ${k}: ${json[k] ?? '-'}`),
       ...['wallSecs', 'claudeCalls', 'codexCalls'].map(k => `- ${k}: ${cost[k]}`)].join('\n'),
-    json.tasks.length ? json.tasks.map(t => [`### ${t.n}. ${t.subject} (${t.state})`, `commits: ${t.commits.join(', ') || '-'}`].join('\n')).join('\n\n') : '- none',
+    json.tasks.length ? json.tasks.map(t => [`### ${t.n}. ${t.subject} (${t.state})`, `${tidied ? 'raw commits' : 'commits'}: ${t.commits.join(', ') || '-'}`].join('\n')).join('\n\n') : '- none',
     list(json.verification, v => `- \`${v.command}\` exit ${v.code} on ${v.sha}`),
     json.tasks.some(t => t.ac.length) ? json.tasks.flatMap(t => t.ac.map(acLine)).join('\n') : '- none',
     ['proposal', 'spec', 'code'].map(k => `- ${k}: ${json.sol[k] ?? '-'}`).join('\n'),
     list(json.open, o => `- [${o.kind}] ${o.ref}: ${o.text}`),
     list(json.surfaces, s => `- ${s}`),
     list(json.defaults, d => `- ${d}`),
+    history,
   ];
   return { md: `# foureyes-build report\n\n${HEADINGS.map((h, i) => `## ${h}\n\n${sec[i]}`).join('\n\n')}\n`, json };
 }

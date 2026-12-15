@@ -661,6 +661,8 @@ test('progress: every new call is a clause, the label names the phase', () => {
   assert.equal(progress(first.cursor, one).line, null);
   const two = { step: 'refute', calls: [...one.calls, done('claude', 'refute', 7.4, { id: 's0', attempt: 2, ok: false })] };
   assert.equal(progress(first.cursor, two).line, 'Claude refute s0 try 2 failed (7s); now: challenging single-model findings');
+  const named = { step: 'review', calls: [done('codex', 'review', 2, { model: 'gpt-6.3-astra' }), done('claude', 'review', 3, { model: 'fable' })] };
+  assert.equal(progress(null, named).line, 'Codex gpt-6.3-astra review done (2s), Fable review done (3s); now: reviewing the diff');
   const ten = { step: 'refute', calls: Array.from({ length: 10 }, (_, i) => done('claude', 'refute', 1, { id: `s${i}` })) };
   assert.equal(progress(null, ten).line, `${ten.calls.map((c) => `Claude refute ${c.id} done (1s)`).join(', ')}; now: challenging single-model findings`);
 });
@@ -715,7 +717,8 @@ test('wait: 75 early with one progress line when something is new, and never the
 
 test('calls in run.json: one entry per invocation that ran, none for a skipped one', async () => {
   const entries = (s, family, stage) => s.read('run.json').calls.filter((c) => c.family === family && c.stage === stage);
-  const bare = (list) => list.map(({ secs, ...c }) => { assert.ok(typeof secs === 'number' && secs >= 0); return c; });
+  // every entry names the model it ran on, for the progress line
+  const bare = (list) => list.map(({ secs, model, ...c }) => { assert.ok(typeof secs === 'number' && secs >= 0); assert.ok(typeof model === 'string' && model); return c; });
 
   const retried = scenario({ 'codex.review': [FAIL, found()] });
   assert.equal((await retried.run()).exit, EXIT.complete);

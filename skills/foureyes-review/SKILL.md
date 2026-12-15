@@ -147,11 +147,13 @@ node "$RUNNER" run --worktree "$WT" --base "$BASE" --head "$HEAD" --run-dir "$RU
   --scope "$SCOPE" --branch "$BRANCH" --round "$ROUND" --prior "$RUN/prior.json" \
   --intent-file "$RUN/intent.txt" --context-file "$RUN/context.txt"
 ```
-Then call `node "$RUNNER" wait "$RUN"` as a foreground Bash call with
-`timeout: 600000`, and call it again for as long as its exit status is 75 (still
-running; it prints a progress line). Post the progress line to the user as text,
-then call `wait` again. End with the digest and the `report.md` path. `wait`
-exits with the run's status:
+Then call `node "$RUNNER" wait "$RUN"; echo "wait exit=$?"` as a foreground Bash
+call with `timeout: 600000`, and call it again for as long as the exit status it
+prints is 75 (still running; it prints a progress line). The `echo` is there so
+that a run still going does not show the user a failed command: read the status
+from the `wait exit=` line, never from the command's own exit code. Post the
+progress line to the user as text, then call `wait` again. End with the digest and
+the `report.md` path. `wait` exits with the run's status:
 
 - **0** — complete: both reviews, marking and refutation all finished.
 - **3** — single-model: one family's review failed after its 3 attempts. The

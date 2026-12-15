@@ -9,7 +9,8 @@ import { TOPIC_RE } from './build-plan.mjs';
 import { exitOf, renderReport } from './build-exec.mjs';
 import { specPhase } from './build-stage-spec.mjs';
 import { execPhase } from './build-stage-exec.mjs';
-import { closePhase } from './build-stage-close.mjs';
+import { closePhase, resumeTidy } from './build-stage-close.mjs';
+import { modelName } from '../../foureyes-review/lib/review-run.mjs';
 
 const USAGE = `usage:
   build-run.mjs run    --worktree <abs> --run-dir <abs> (--brief-file <path> | --spec <path>)
@@ -97,11 +98,13 @@ function specOnlyReport(ctx) {
   const { md, json } = renderReport(state);
   ctx.write('report.md', md);
   ctx.write('report.json', `${JSON.stringify(json, null, 2)}\n`);
+  state.history = json.history;
   ctx.save();
 }
 
 async function pipeline(ctx) {
   const { state } = ctx;
+  if (state.tidy) return resumeTidy(ctx); // the phases never run again: only the history rewrite is left
   if (await specPhase(ctx) !== 'continue') return; // paused, failed, or interrupted (status still running)
   if (ctx.opts.specOnly) return specOnlyReport(ctx);
   if (await execPhase(ctx) === 'stop' && !settled(state)) return; // interrupted
@@ -177,9 +180,8 @@ const LABELS = {
   workspace: 'preparing the workspace', branch: 'creating the branch', proposals: 'proposing and weighing approaches',
   pick: 'waiting for the choice of approach', draft: 'drafting the spec', 'spec-seam': 'spec under cross-model review',
   derive: 'deriving the task list', waves: 'implementing the tasks', 'code-seam': 'code under cross-model review',
-  final: 'running the final checks', report: 'writing the report',
+  final: 'running the final checks', report: 'writing the report', tidy: 'tidying the commit history',
 };
-const FAMILY = { claude: 'Claude', codex: 'Codex' };
 const label = (stage) => (stage ? LABELS[stage] ?? stage : 'starting');
 
 // cursor: the parsed wait.json or null; state: the parsed run.json; calls: the parsed calls.jsonl lines.
@@ -188,7 +190,7 @@ export function progress(cursor, state, calls) {
   // a count above what the file holds belongs to another run of this dir: start over
   const prev = cursor && cursor.calls <= calls.length ? cursor : null;
   // a null entry is a complete line that did not parse: it keeps the count and prints nothing
-  const clauses = calls.slice(prev?.calls ?? 0).filter((c) => c && typeof c === 'object').map((c) => `${FAMILY[c.family] ?? c.family} ${c.role ?? c.stage}${c.task == null ? '' : ` task ${c.task + 1}`} ${c.ok ? 'done' : `try ${c.attempt} failed`} (${Math.round(c.secs)}s)`);
+  const clauses = calls.slice(prev?.calls ?? 0).filter((c) => c && typeof c === 'object').map((c) => `${modelName(c)} ${c.role ?? c.stage}${c.task == null ? '' : ` task ${c.task + 1}`} ${c.ok ? 'done' : `try ${c.attempt} failed`} (${Math.round(c.secs)}s)`);
   const tasks = {};
   for (const [id, t] of Object.entries(state.tasks ?? {})) {
     tasks[id] = t.state;

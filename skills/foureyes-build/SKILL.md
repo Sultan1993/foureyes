@@ -113,13 +113,15 @@ is never asked.
 
 ## Step 2 — Wait
 ```bash
-node "<RUNNER>" wait --run-dir "<RUN_DIR>" --timeout 540
+node "<RUNNER>" wait --run-dir "<RUN_DIR>" --timeout 540 || true
 ```
 A foreground Bash call with `timeout: 600000` (10 min, the tool maximum; the 540
 seconds keep `wait` inside it). It ends with one line, `RUN: <status> exit=<n>
 report=<path|->`, and exits with that number. On exit 75 its output is a progress
-line followed by that `RUN:` line. Call it again for as long as the exit status
-is 75.
+line followed by that `RUN:` line. Read the status and the exit from that `RUN:`
+line, never from the command's exit code: `|| true` is there so that a run still
+going does not show the user a failed command. Call it again for as long as the
+exit is 75.
 
 | exit | status | what you do and what the user hears |
 |---|---|---|
@@ -194,11 +196,30 @@ node "<RUNNER>" resume --run-dir "<RUN_DIR>" --answer-file "<ANSWER_FILE>"
 Read `<RUN_DIR>/report.md`, and `<RUN_DIR>/report.json` for the commit ids. The
 runner never pushes, merges or opens a PR, and neither do you unasked.
 
+**The history.** A run that ends `complete` or `single-model` goes through one
+more stage, `tidy`: a model reads the raw step commits and plans the branch as a
+series of clean commits, review fixes folded in, bookkeeping commits gone, and
+churn shown only in its final form. The runner builds them from the final diff
+and checks that the new head holds exactly the raw head's code before it moves
+the branch. `partial`, `failed`, `paused` and `spec-only` runs (the last also
+exits 0 or 3) keep the raw history: the status decides, not the exit code. The
+raw commits stay at `refs/foureyes/raw/<run id>` either way. The spec docs become
+one `docs(spec)` commit; in a repository that git-ignores `docs/foureyes` a build
+still runs, and its spec docs are dropped from the tidied branch and stay on disk.
+What happened is `history.state` in `report.json`, never inferred from the exit:
+- `tidied`: name the new commits, and say that only the head was verified (the
+  commits before it were never built or tested on their own);
+- `raw` with a `reason` on a complete run: say the history was kept raw, and why;
+- a `reason` starting with `recovery-needed:`: lead with it, and give the raw ref.
+
 **1. An investigation's outcome, first.** Only when the brief was a
 foureyes-investigate report (a file under `docs/foureyes/investigations/`), and
 only when the exit was 0 or 3 **and** `verifiedSha` in `report.json` equals the
 head (`git rev-parse HEAD`): change the report's `OUTCOME: pending` line to
-`OUTCOME: fixed by <short verifiedSha>` and commit that one file alone:
+`OUTCOME: fixed by <short verifiedSha>` and commit that one file alone. On a
+tidied history the verified commit is the raw head: when `history.state` is
+`tidied` **and** `verifiedSha` equals `history.rawHead`, the head holds the same
+code, and the line is `OUTCOME: fixed by <short headSha>`, committed the same way:
 ```bash
 git add -- "<report path>"
 git commit -m "docs(investigate): outcome of <report name>" -- "<report path>"

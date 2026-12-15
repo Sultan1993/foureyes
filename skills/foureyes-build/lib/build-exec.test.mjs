@@ -131,7 +131,7 @@ test('exitOf precedence', () => {
   assert.equal(m.exitOf({ ...so, sol: { ...so.sol, spec: 'unavailable' } }), 3);
 });
 
-test('renderReport: eight headings, every field, AC lines', () => {
+test('renderReport: nine headings, every field, AC lines', () => {
   const run = {
     status: 'complete', reason: 'r', branch: 'b', baseSha: 'B1', headSha: 'H1', verifiedSha: 'H1', reviewedSha: 'R1',
     sol: { proposal: 'ran', spec: 'ran', code: 'ran' },
@@ -143,13 +143,35 @@ test('renderReport: eight headings, every field, AC lines', () => {
   };
   const { md, json } = m.renderReport(run);
   for (const h of ['Result', 'Tasks', 'Verification', 'Acceptance criteria', 'Sol', 'Open', 'Instruction surfaces changed', 'Assumptions and defaults taken']) assert.ok(md.includes(`\n## ${h}\n`), h);
-  assert.equal((md.match(/^## /gm) ?? []).length, 8);
-  assert.deepEqual(md.match(/^## .*/gm), ['## Result', '## Tasks', '## Verification', '## Acceptance criteria', '## Sol', '## Open', '## Instruction surfaces changed', '## Assumptions and defaults taken']);
-  assert.deepEqual(Object.keys(json), ['status', 'exit', 'reason', 'branch', 'baseSha', 'headSha', 'verifiedSha', 'reviewedSha', 'sol', 'tasks', 'open', 'verification', 'defaults', 'surfaces', 'cost']);
+  assert.equal((md.match(/^## /gm) ?? []).length, 9);
+  assert.deepEqual(md.match(/^## .*/gm), ['## Result', '## Tasks', '## Verification', '## Acceptance criteria', '## Sol', '## Open', '## Instruction surfaces changed', '## Assumptions and defaults taken', '## History']);
+  assert.deepEqual(Object.keys(json), ['status', 'exit', 'reason', 'branch', 'baseSha', 'headSha', 'verifiedSha', 'reviewedSha', 'sol', 'tasks', 'open', 'verification', 'defaults', 'surfaces', 'cost', 'history']);
   for (const s of ['B1', 'H1', 'R1', 'f1', 'cmd', 'd1', 'CLAUDE.md', 'codexCalls: 3']) assert.ok(md.includes(s), s);
   assert.ok(md.includes('AC: works — PROVEN BY npm test, 3 passing'));
   assert.ok(md.includes('AC: bare — UNPROVEN'));
   assert.ok(md.includes('AC: missing — UNPROVEN'));
   assert.ok(md.includes('AC: gate ok — PROVEN BY out line 4'));
   assert.equal(json.exit, 4);
+});
+
+test('renderReport: history defaults to raw and renders tidied, raw-with-reason and recovery states', () => {
+  const run = { status: 'complete', tasks: { 0: { state: 'completed', subject: 'A', commits: ['c1'] } } };
+  const d = m.renderReport(run);
+  assert.deepEqual(d.json.history, { state: 'raw', reason: null, rawRef: null, rawHead: null, commits: [], single: null });
+  assert.ok(d.md.includes('- state: raw') && d.md.includes('\ncommits: c1') && !d.md.includes('single commit'));
+  const history = { state: 'tidied', reason: null, rawRef: 'refs/foureyes/raw/x', rawHead: 'abcdef1234567', commits: [{ sha: '1234567890', subject: 'feat: a' }], single: 'one task' };
+  const t = m.renderReport({ ...run, history });
+  assert.deepEqual(t.json.history, history);
+  for (const s of ['- state: tidied', 'refs/foureyes/raw/x', 'abcdef1234567', '- 1234567 feat: a', 'Only the head was verified, as abcdef1 with the same code; the commits before it were never built or tested on their own.', '- single commit: one task', 'raw commits: c1']) assert.ok(t.md.includes(s), s);
+  assert.ok(t.md.split('## History')[1].includes('- state: tidied'));
+  const r = m.renderReport({ ...run, history: { state: 'raw', reason: 'no-plan', commits: [] } });
+  assert.ok(r.md.includes('- history kept raw: no-plan'));
+  assert.ok(!r.md.includes('raw ref'));
+  // a raw fallback after the backup names the ref; a raw recovery keeps the kept-raw line
+  const kept = m.renderReport({ ...run, history: { state: 'raw', reason: 'check-failed: x', rawRef: 'refs/foureyes/raw/x', commits: [] } });
+  assert.ok(kept.md.includes('- raw ref: refs/foureyes/raw/x') && kept.md.includes('- history kept raw: check-failed: x'));
+  const rawRec = m.renderReport({ ...run, history: { state: 'raw', reason: 'recovery-needed: y', rawRef: 'refs/foureyes/raw/x', commits: [] } });
+  assert.ok(rawRec.md.includes('- history kept raw: recovery-needed: y'));
+  const rec = m.renderReport({ ...run, history: { state: 'tidied', reason: 'recovery-needed: x', commits: [] } });
+  assert.ok(rec.md.includes('\n- recovery-needed: x\n'));
 });
