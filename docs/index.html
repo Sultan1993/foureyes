@@ -288,7 +288,7 @@ const CMD=[
  {id:'0',ph:'set up',t:'Work out what you gave it',a:['coord'],
   d:'A spec file with its task list beside it is a spec; anything else is a brief, taken verbatim. The decision comes from the files, never from how you phrased the request. The coordinator asks nothing about the brief.'},
  {id:'1',ph:'set up',t:'Start the runner',a:['coord','det'],
-  d:'The coordinator starts build-run in the background, waits for it and posts the progress lines the runner reports while it runs.The runner needs a clean tree, works on a branch it creates (never your default branch), and keeps its own files inside the git directory, so nothing of a run is ever an untracked file in your tree.'},
+  d:'The coordinator starts build-run in the background, waits for it and posts the progress lines the runner reports while it runs. The runner needs a clean tree, works on a branch it creates (never your default branch), and keeps its own files inside the git directory, so nothing of a run is ever an untracked file in your tree.'},
  {id:'2',ph:'explore',t:'Both models propose approaches',a:['fable','sol'],par:1,
   d:'Claude and Codex each receive your brief word for word, at the same moment, and neither sees the other’s answer. If Codex is unavailable after three attempts the run goes on with Claude alone and says so.'},
  {id:'3',ph:'decide',t:'Proposals are pooled and ranked',a:['det','sub'],
