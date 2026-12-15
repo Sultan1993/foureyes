@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.0](https://github.com/Sultan1993/foureyes/compare/v1.6.0...v1.7.0) (2026-12-15)
+
+
+### Features
+
+* build, review and investigate show what they are doing while they run ([#27](https://github.com/Sultan1993/foureyes/issues/27)) ([9895d10](https://github.com/Sultan1993/foureyes/commit/9895d10b63364ba3f0b0ed6ab9d5ea0a31ff2aca))
+
 ## [1.6.0](https://github.com/Sultan1993/foureyes/compare/v1.5.0...v1.6.0) (2026-12-12)
 
 
