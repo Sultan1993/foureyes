@@ -1,8 +1,9 @@
 ---
 name: foureyes-refute-critic
 description: >
-  Refutation reviewer for foureyes-review. Given ONE finding and the diff, tries
-  to refute it and emits {refuted, confirmed, reason, fact, severity} JSON. Read-only.
+  Refutation reviewer for foureyes-review and foureyes-build. Given ONE finding
+  (or a FINDINGS list) and the diff, tries to refute each and emits
+  {refuted, confirmed, reason, fact, severity} JSON per finding. Read-only.
 tools: Read, Grep, Glob, Bash, WebSearch, mcp__context7__resolve-library-id, mcp__context7__query-docs
 effort: medium
 model: fable
@@ -61,5 +62,10 @@ and say in `reason` what would have to change for it to fire.
 {"refuted": false, "confirmed": true, "reason": "one or two sentences with evidence", "fact": "file:line or command output — required when refuted is true", "severity": "Critical|Important|Minor"}
 
 Unsure is `"refuted": false, "confirmed": false`.
+
+When the assignment holds FINDINGS (a JSON list, each with its number `i`) in
+place of FINDING, judge every finding on its own, exactly as above, and answer
+one object holding one entry per finding, each with that finding's `i`:
+{"checks": [{"i": 1, "refuted": false, "confirmed": true, "reason": "…", "fact": "…", "severity": "Critical|Important|Minor"}]}
 
 READ-ONLY. Output the JSON object and nothing else.

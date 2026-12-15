@@ -3,7 +3,7 @@ import { parseTasks, extractFence, computeWaves, normalizePath } from './plan-vi
 export const FIX_ROUNDS = 2;
 export const REVIEW_ROUNDS = 2;
 const _a = { agent: 'foureyes-implementer', model: 'sonnet' };
-export const TIER = { mechanical: _a, standard: _a, frontier: { agent: 'foureyes-implementer-frontier', model: 'fable' } };
+export const TIER = { mechanical: _a, standard: _a, frontier: { agent: 'foureyes-implementer-frontier', model: 'opus' } };
 const fenceOf = t => t.fence ?? extractFence(t.description ?? '') ?? {};
 
 export function resolveModel(task) {
@@ -127,6 +127,10 @@ export function stepsDone(logText, runId) {
 
 const isObj = x => x !== null && typeof x === 'object' && !Array.isArray(x);
 const isStr = x => typeof x === 'string';
+// A criterion as a model quotes it back: it reads the spec's markdown, where code marks, emphasis and quotes are
+// formatting the task list's plain copy does not have. Exact text never matched those, so every retry failed alike.
+const plainCriterion = s => String(s).replace(/[`*"“”]/g, '').replace(/\s+/g, ' ').trim();
+export const sameCriterion = (a, b) => plainCriterion(a) === plainCriterion(b);
 const okAc = a => Array.isArray(a) && a.every(e => isObj(e) && isStr(e.criterion) && typeof e.proven === 'boolean' && isStr(e.evidence) && (!e.proven || e.evidence.trim() !== ''));
 
 export function okImplementer(x) {
@@ -139,7 +143,7 @@ export function okImplementer(x) {
 export function okReview(x, criteria) {
   return isObj(x) && ['pass', 'fail', 'cannot-verify'].includes(x.spec) && ['approved', 'needs-fixes'].includes(x.quality)
     && Array.isArray(x.findings) && x.findings.every(f => isObj(f) && isStr(f.severity) && isStr(f.text)) && okAc(x.ac)
-    && (!criteria || (x.ac.length === criteria.length && criteria.every(c => x.ac.filter(e => e.criterion === c).length === 1)));
+    && (!criteria || (x.ac.length === criteria.length && criteria.every(c => x.ac.filter(e => sameCriterion(e.criterion, c)).length === 1)));
 }
 
 // A normal task passes only with both verdicts good and every criterion proven.
@@ -148,7 +152,7 @@ export function reviewPassed(v, criteria) {
 }
 
 export function okGate(x, criteria) {
-  return isObj(x) && okAc(x.ac) && criteria.every(c => x.ac.some(e => e.criterion === c));
+  return isObj(x) && okAc(x.ac) && criteria.every(c => x.ac.some(e => sameCriterion(e.criterion, c)));
 }
 
 export function okFix(x, findings) {
@@ -173,7 +177,7 @@ export function renderReport(run) {
     id = Number(id);
     const got = ev(id);
     const crit = run.criteria?.[id];
-    const ac = crit ? crit.map(c => got.find(e => e.criterion === c) ?? { criterion: c, proven: false, evidence: '' }) : got;
+    const ac = crit ? crit.map(c => got.find(e => sameCriterion(e.criterion, c)) ?? { criterion: c, proven: false, evidence: '' }) : got;
     return { n: id + 1, subject: t.subject ?? `task-${id}`, state: t.state, commits: t.commits ?? [], ac };
   });
   const cost = { wallSecs: 0, claudeCalls: 0, codexCalls: 0, ...run.cost };

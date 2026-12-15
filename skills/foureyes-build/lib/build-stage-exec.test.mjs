@@ -344,7 +344,7 @@ test('repair commits only on a passing check, re-reviews the touched task once, 
   assert.deepEqual(fx.pathsOf('repair - 1'), ['a1.txt']);
   assert.equal(fx.read('a1.txt'), 'r2\n');
   assert.ok(fx.calls('repair')[0].stdin.includes('it fails') && fx.calls('repair')[1].stdin.includes('still failing'));
-  assert.equal(fx.calls('repair')[0].model, 'fable');
+  assert.equal(fx.calls('repair')[0].model, 'opus');
   assert.equal(fx.calls('review1').length, 2, 'one re-review of the touched task');
   assert.equal(fx.state(1), 'open');
   assert.equal(JSON.parse(fx.runFile('task-1.review.json')).findings[0].text, 'after repair');
@@ -531,7 +531,7 @@ test('BLOCKED is re-dispatched once one tier up; no change fails; dependants are
   }));
   assert.equal(await m.execPhase(fx.ctx), 'continue');
   assert.deepEqual([1, 2, 3, 4, 5, 6].map(fx.state), ['completed', 'failed', 'failed', 'skipped', 'failed', 'skipped']);
-  assert.deepEqual(fx.calls('write1').map((c) => c.model), ['sonnet', 'fable']);
+  assert.deepEqual(fx.calls('write1').map((c) => c.model), ['sonnet', 'opus']);
   assert.equal(fx.calls('write2').length, 2, 'one re-dispatch, then failed');
   assert.match(fx.reason(2), /BLOCKED/);
   assert.match(fx.reason(3), /no-change/);
