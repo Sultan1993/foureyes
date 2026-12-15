@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.2](https://github.com/Sultan1993/foureyes/compare/v1.7.1...v1.7.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* build stops rejecting good task reviews; narrow and frontier roles move to Opus ([#32](https://github.com/Sultan1993/foureyes/issues/32)) ([f47d71b](https://github.com/Sultan1993/foureyes/commit/f47d71b6f955c9bc05b09ccacacae36b9d7e0708))
+
 ## [1.7.1](https://github.com/Sultan1993/foureyes/compare/v1.7.0...v1.7.1) (2026-12-15)
 
 
