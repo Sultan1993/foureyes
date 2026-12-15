@@ -186,7 +186,8 @@ const checkShell = (env) => (/(^|\/)(bash|zsh)$/.test(env.SHELL ?? '') ? env.SHE
 const held = new Map(); // lock path → token, for checks in progress in this process
 // For a process killed from outside: stop its checks and free their locks, so nobody has to take over a dead holder.
 export function abandonChecks() { killLive(); for (const [path, token] of held) releaseLock(path, token); held.clear(); }
-export async function lockedCheck({ command, cwd, env, lock, outPath, timeoutMs, stopping = () => false, watch = () => () => null }) {
+// wrapper (--check-wrapper): an executable that gets the command as its one argument and runs it, e.g. in a sandbox.
+export async function lockedCheck({ command, wrapper, cwd, env, lock, outPath, timeoutMs, stopping = () => false, watch = () => () => null }) {
   const killDead = (held) => { try { const g = JSON.parse(held).pgid; if (g) process.kill(-g, 'SIGKILL'); } catch { /* group already gone */ } };
   let token;
   while (!(token = takeLock(lock, { pid: process.pid, pgid: null }, killDead))) {
@@ -215,7 +216,8 @@ export async function lockedCheck({ command, cwd, env, lock, outPath, timeoutMs,
     const code = await new Promise((done) => {
       let p; let c;
       const outs = [sink(), sink()];
-      try { p = spawn(checkShell(env), ['-c', command], { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }); } catch { done(127); return; }
+      const [bin, args] = wrapper ? [wrapper, [command]] : [checkShell(env), ['-c', command]];
+      try { p = spawn(bin, args, { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }); } catch { done(127); return; }
       live.add(p);
       rewriteLock(lock, { pid: process.pid, pgid: p.pid }, token);
       const timer = setTimeout(() => { timedOut = true; killGroup(p, 'SIGKILL'); }, typeof timeoutMs === 'function' ? timeoutMs() : timeoutMs);
@@ -395,7 +397,7 @@ function makeCtx({ state, runDir, opts, env, runLock, runToken, verifyLock }) {
         return `${e.xy} ${e.path} ${h} ${mode}`;
       }).join('\n');
     const r = await lockedCheck({
-      command, cwd: state.worktree, env, lock, outPath, stopping: ctx.stopping,
+      command, wrapper: opts.checkWrapper, cwd: state.worktree, env, lock, outPath, stopping: ctx.stopping,
       timeoutMs: () => within(opts.verifyTimeoutMin ? opts.verifyTimeoutMin * 60e3 : VERIFY_TIMEOUT_MS),
       watch: () => { const before = snap(); const sha = headNow(); return () => ({ dirtied: snap() !== before, sha }); },
     });

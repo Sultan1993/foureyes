@@ -47,6 +47,9 @@ branch (Fable and Sol propose, Sol reviews the spec and the diff)."
   - `--code-rounds <1|2>` — Sol's rounds on the diff.
   - `--barrier <cmd>` — a command the runner runs after every wave. You add it
     yourself when the project names one (Step 1).
+  - `--check-wrapper <path>` — an executable that gets every check command as its
+    one argument and runs it, e.g. in a sandbox. Pass it only when the user or
+    the project's rules name one.
 - A round budget ends a review. What is still open after the last round is
   listed in the report; you never buy another round, neither by calling the
   critic yourself nor by starting a second run over the same work.

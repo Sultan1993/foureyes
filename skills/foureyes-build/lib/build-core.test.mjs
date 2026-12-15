@@ -290,6 +290,17 @@ c.close();`);
   assert.notEqual(slow.code, 0);
   assert.match(readFileSync(join(c.runDir, 'slow.txt'), 'utf8'), /\[token\]/);
   c.opts.verifyTimeoutMin = undefined;
+
+  // --check-wrapper: the wrapper gets the whole command as one argument, and its exit code is the check's
+  const wrap = join(tmp(), 'wrap.sh');
+  writeFileSync(wrap, '#!/bin/sh\necho "$#:$1"; exit 9\n', { mode: 0o755 });
+  c.opts.checkWrapper = wrap;
+  const wrapped = await c.verify("echo 'a b' && echo c", 'wrapped.txt');
+  assert.equal(wrapped.code, 9);
+  assert.equal(wrapped.tail.trim(), "1:echo 'a b' && echo c");
+  c.opts.checkWrapper = join(tmp(), 'gone.sh');
+  assert.equal((await c.verify('true', 'gone.txt')).code, 127, 'a missing wrapper fails the check, it never runs bare');
+  c.opts.checkWrapper = undefined;
   const big = await c.verify('seq 1 200', 'big.txt');
   assert.equal(big.tail.split('\n').filter(Boolean).length, 80);
   assert.equal(readFileSync(join(c.runDir, 'big.txt'), 'utf8').trim().split('\n').length, 200);
@@ -530,6 +541,13 @@ test('run-verify.mjs runs a task\'s Verify under the repo\'s verify.lock, after 
   assert.equal(r.code, 1);
   assert.match(r.out, /^Exit code: 3\nFull output: .*task-1\.own-verify\.txt\nLast 80 lines:\n21\n/);
   assert.ok(!existsSync(lock), 'the lock is released');
+  const wrap = join(tmp(), 'wrap.sh');
+  writeFileSync(wrap, '#!/bin/sh\necho "wrapped $1"\n', { mode: 0o755 });
+  writeFileSync(join(runDir, 'run.json'), JSON.stringify({ worktree: wt, opts: { checkWrapper: wrap } }));
+  const wrapped = await go();
+  assert.equal(wrapped.code, 0);
+  assert.match(wrapped.out, /\nwrapped diff <\(/, "the run's --check-wrapper is used here too");
+  writeFileSync(join(runDir, 'run.json'), JSON.stringify({ worktree: wt, opts: {} }));
   const cfg = tmp();
   writeFileSync(join(cfg, 'settings.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'exit 2' }] }] } }));
   const refused = await go({ CLAUDE_CONFIG_DIR: cfg });

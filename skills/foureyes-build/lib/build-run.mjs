@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // build-run.mjs — the foureyes-build CLI: run, resume, wait. It sequences the stages (spec, execution, close)
 // over one Ctx; every stage is re-entrant, so `resume` is the same pipeline on a reloaded run.
-import { copyFileSync, existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { accessSync, constants, copyFileSync, existsSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BuildError, EXIT, loadRun, openRun } from './build-core.mjs';
 import { TOPIC_RE } from './build-plan.mjs';
@@ -16,13 +16,13 @@ const USAGE = `usage:
                        [--ask approach] [--spec-only] [--skip-critics] [--serial]
                        [--spec-rounds <1-5>] [--code-rounds <1|2>] [--barrier <cmd>] [--barrier-output <path>]...
                        [--topic <slug>] [--branch <name>] [--commit-prefix <text>] [--trailer <Key: value>]...
-                       [--deadline-min <n>] [--verify-timeout-min <n>]
+                       [--deadline-min <n>] [--verify-timeout-min <n>] [--check-wrapper <abs>]
   build-run.mjs resume --run-dir <abs> [--answer-file <path>]
   build-run.mjs wait   --run-dir <abs> [--timeout <seconds>]`;
 
 class Usage extends Error {}
 
-// flag → [key, kind]; kind is path | str | list | bool | approach | trailer | topic | pos | [lo, hi] (integers)
+// flag → [key, kind]; kind is path | exec | str | list | bool | approach | trailer | topic | pos | [lo, hi] (integers)
 const RUN_DIR = ['runDir', 'path'];
 const FLAGS = {
   run: {
@@ -31,7 +31,7 @@ const FLAGS = {
     '--spec-rounds': ['specRounds', [1, 5]], '--code-rounds': ['codeRounds', [1, 2]], '--barrier': ['barrier', 'str'],
     '--barrier-output': ['barrierOutput', 'list'], '--topic': ['topic', 'topic'], '--branch': ['branch', 'str'],
     '--commit-prefix': ['commitPrefix', 'str'], '--trailer': ['trailers', 'trailer'], '--deadline-min': ['deadlineMin', 'pos'],
-    '--verify-timeout-min': ['verifyTimeoutMin', 'pos'],
+    '--verify-timeout-min': ['verifyTimeoutMin', 'pos'], '--check-wrapper': ['checkWrapper', 'exec'],
   },
   resume: { '--run-dir': RUN_DIR, '--answer-file': ['answerFile', 'path'] },
   wait: { '--run-dir': RUN_DIR, '--timeout': ['timeout', [0, 86400]] },
@@ -60,6 +60,11 @@ export function parseArgs(cmd, argv) {
       o[key] = v;
     } else if (kind === 'topic') {
       if (!TOPIC_RE.test(v)) bad('must be a lowercase slug');
+      o[key] = v;
+    } else if (kind === 'exec') {
+      let ok = isAbsolute(v);
+      try { accessSync(v, constants.X_OK); ok &&= statSync(v).isFile(); } catch { ok = false; }
+      if (!ok) bad('must be the absolute path of an executable file');
       o[key] = v;
     } else if (kind === 'trailer') {
       if (!/^[A-Za-z][\w-]*: \S/.test(v)) bad('must look like "Key: value"');

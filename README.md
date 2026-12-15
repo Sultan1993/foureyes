@@ -201,7 +201,7 @@ node build-run.mjs wait   --run-dir <dir> [--timeout <seconds>]
   runner writes nothing untracked into your tree.
 - **Flags** of `run`: `--brief-file` or `--spec`, `--ask approach`, `--spec-only`,
   `--spec-rounds`, `--code-rounds`, `--skip-critics`, `--serial`, `--barrier`,
-  `--barrier-output`, `--deadline-min` (default 480), `--verify-timeout-min` (the time limit of one Verify command, default 30), `--topic`, `--branch`,
+  `--barrier-output`, `--deadline-min` (default 480), `--verify-timeout-min` (the time limit of one Verify command, default 30), `--check-wrapper <path>` (an executable that gets every check command as its one argument and runs it, e.g. in a sandbox), `--topic`, `--branch`,
   `--commit-prefix`, `--trailer`. Without `--ask approach` the runner takes the
   recommended approach, records it, and turns open unknowns into assumptions.
 - **Exit statuses:**

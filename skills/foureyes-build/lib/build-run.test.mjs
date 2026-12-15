@@ -152,6 +152,7 @@ test('run exits 2 with usage before any model call on a bad command line', () =>
     [...base], [...base, '--brief-file', w.brief, '--spec', 'x.md'],
     ...['0', '3', 'x', '1.5'].map((v) => [...base, '--brief-file', w.brief, '--code-rounds', v]),
     ...['0', '6', '-1'].map((v) => [...base, '--brief-file', w.brief, '--spec-rounds', v]),
+    ...['wrap.sh', '/nonexistent/wrap.sh', '/tmp', w.brief].map((v) => [...base, '--brief-file', w.brief, '--check-wrapper', v]),
     [...base, '--brief-file', w.brief, '--ask', 'everything'], ['resume'], ['wait', '--run-dir', w.runDir, '--timeout', 'soon'], ['launch'], [],
   ];
   for (const args of bad) {

@@ -14,7 +14,7 @@ if (refused) { console.log(`Not run: a PreToolUse hook of the user's settings re
 for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => { abandonChecks(); process.exit(143); });
 const outPath = join(runDir, `task-${n}.own-verify.txt`);
 const r = await lockedCheck({
-  command, cwd: state.worktree, env: process.env, lock: repoDirs(state.worktree, process.env).verifyLock, outPath,
+  command, wrapper: state.opts?.checkWrapper, cwd: state.worktree, env: process.env, lock: repoDirs(state.worktree, process.env).verifyLock, outPath,
   timeoutMs: (state.opts?.verifyTimeoutMin ?? 0) * 60e3 || VERIFY_TIMEOUT_MS,
 });
 console.log(`Exit code: ${r.code}${r.timedOut ? ' (timed out)' : ''}\nFull output: ${outPath}\nLast 80 lines:\n${r.tail}`);
