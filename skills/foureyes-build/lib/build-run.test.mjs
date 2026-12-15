@@ -246,6 +246,31 @@ test('progress: every new call and task change is a clause, the label names the 
   };
   for (const [stage, want] of Object.entries(labels)) assert.equal(m.progress(null, { stage }, []).line, `now: ${want}`);
   assert.equal(m.progress(null, {}, []).line, 'now: starting');
+
+  // a task sent back to pending is news once it was seen in another state, and so is its restart
+  const w = { stage: 'waves', tasks: { 0: { state: 'writing' } } };
+  const seen = m.progress(null, w, []).cursor;
+  const back = m.progress(seen, { stage: 'waves', tasks: { 0: { state: 'pending' } } }, []);
+  assert.equal(back.line, 'task 1 pending; now: implementing the tasks');
+  assert.equal(m.progress(back.cursor, w, []).line, 'task 1 writing; now: implementing the tasks');
+  // a complete line that did not parse (null) keeps the count and prints nothing
+  const bad = m.progress(null, { stage: 'proposals' }, [null, call()]);
+  assert.equal(bad.line, 'Codex approach done (114s); now: proposing and weighing approaches');
+  assert.equal(bad.cursor.calls, 2);
+});
+
+test('wait: only newline-terminated calls count, and a cursor that cannot be saved still gives the line and 75', async () => {
+  const dir = tmp();
+  const file = (name) => join(dir, name);
+  writeFileSync(file('run.json'), JSON.stringify({ status: 'running', pid: process.pid, stage: 'proposals' }));
+  const line = JSON.stringify(call());
+  writeFileSync(file('calls.jsonl'), `not json\n${line}`); // the second line is still being appended
+  mkdirSync(file('wait.json')); // writing the cursor throws
+  const r = await m.waitRun(dir, 0, { sleep: async () => {} });
+  assert.equal(r.exit, 75);
+  assert.equal(r.progress, 'now: proposing and weighing approaches');
+  writeFileSync(file('calls.jsonl'), `not json\n${line}\n`);
+  assert.equal((await m.waitRun(dir, 0, { sleep: async () => {} })).progress, 'Codex approach done (114s); now: proposing and weighing approaches');
 });
 
 test('wait: 75 early with one progress line when something is new, and never the same event twice', async () => {
@@ -293,7 +318,7 @@ test('wait: 75 early with one progress line when something is new, and never the
   assert.equal(ended.exit, 4);
   assert.equal(ended.progress, undefined);
   assert.ok(!existsSync(file('wait.json')));
-  const after = wait(5);
+  const after = wait();
   assert.equal(after.status, 4);
   assert.equal(after.stdout, 'RUN: partial exit=4 report=-\n');
 });

@@ -448,6 +448,7 @@ async function run(ctx) {
     .map((c) => [c, ctx.hookRefusal(c)]).filter(([, why]) => why);
   if (refused.length) throw new BuildError('verify-refused', refused.map(([c, why]) => `\`${c}\`: ${why}`).join('; '), state.headSha === state.baseSha ? EXIT.failed : EXIT.partial);
   state.stage = 'waves';
+  ctx.save();
   // Recovery: a task with its commit goes on to its review; one without returns to pending and runs cold.
   const done = steps(ctx);
   const cold = new Set();

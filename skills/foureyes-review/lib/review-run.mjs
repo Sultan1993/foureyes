@@ -441,7 +441,8 @@ export async function wait(runDir, timeoutMs, { sleep = pause, out = (text) => p
           await sleep(2000);
           continue;
         }
-        writeFileSync(cursorFile, JSON.stringify(cursor));
+        // a cursor that cannot be saved only repeats this line on the next wait
+        try { writeFileSync(cursorFile, JSON.stringify(cursor)); } catch { /* full disk or read-only run dir */ }
         out(`${line}\n`);
         return EXIT.running;
       }

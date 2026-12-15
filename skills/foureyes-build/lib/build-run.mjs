@@ -182,11 +182,13 @@ const label = (stage) => (stage ? LABELS[stage] ?? stage : 'starting');
 export function progress(cursor, state, calls) {
   // a count above what the file holds belongs to another run of this dir: start over
   const prev = cursor && cursor.calls <= calls.length ? cursor : null;
-  const clauses = calls.slice(prev?.calls ?? 0).map((c) => `${FAMILY[c.family] ?? c.family} ${c.role ?? c.stage}${c.task == null ? '' : ` task ${c.task + 1}`} ${c.ok ? 'done' : `try ${c.attempt} failed`} (${Math.round(c.secs)}s)`);
+  // a null entry is a complete line that did not parse: it keeps the count and prints nothing
+  const clauses = calls.slice(prev?.calls ?? 0).filter((c) => c && typeof c === 'object').map((c) => `${FAMILY[c.family] ?? c.family} ${c.role ?? c.stage}${c.task == null ? '' : ` task ${c.task + 1}`} ${c.ok ? 'done' : `try ${c.attempt} failed`} (${Math.round(c.secs)}s)`);
   const tasks = {};
   for (const [id, t] of Object.entries(state.tasks ?? {})) {
     tasks[id] = t.state;
-    if (t.state !== prev?.tasks?.[id] && t.state !== 'pending') clauses.push(`task ${Number(id) + 1} ${t.state}`);
+    // pending is news only for a task seen in another state (a resume sends a cold task back)
+    if (t.state !== prev?.tasks?.[id] && (t.state !== 'pending' || prev?.tasks?.[id] !== undefined)) clauses.push(`task ${Number(id) + 1} ${t.state}`);
   }
   const stage = state.stage ?? null;
   const fresh = !prev || clauses.length > 0 || stage !== prev.stage;
@@ -204,9 +206,9 @@ export async function waitRun(runDir, timeoutMs, { sleep: pause = sleep } = {}) 
     let cursor = null;
     try { cursor = readJson(cursorFile); } catch { /* absent or corrupt: nothing reported yet */ }
     let lines = [];
-    try { lines = readFileSync(join(dir, 'calls.jsonl'), 'utf8').split('\n'); } catch { /* no call yet */ }
-    // a line still being appended does not parse yet; it is read on the next poll
-    const calls = lines.flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
+    // only newline-terminated lines count: the one still being appended is read on a later poll
+    try { lines = readFileSync(join(dir, 'calls.jsonl'), 'utf8').split('\n').slice(0, -1); } catch { /* no call yet */ }
+    const calls = lines.map((l) => { try { return JSON.parse(l); } catch { return null; } });
     return progress(cursor, s, calls);
   };
   const t0 = Date.now();
@@ -224,7 +226,8 @@ export async function waitRun(runDir, timeoutMs, { sleep: pause = sleep } = {}) 
       if (line !== null) {
         // one more poll, once, so calls that finish together share a line
         if (!coalesced) { coalesced = true; await pause(250); continue; }
-        putJson(cursorFile, cursor);
+        // a cursor that cannot be saved only repeats this line on the next wait
+        try { putJson(cursorFile, cursor); } catch { /* full disk or read-only run dir */ }
         return { status: 'running', exit: EXIT.running, report: null, progress: line };
       }
     }

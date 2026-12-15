@@ -706,6 +706,11 @@ test('wait: 75 early with one progress line when something is new, and never the
   const d = live('wait-d', { step: 'review', calls: [done('claude', 'review', 1)] });
   assert.deepEqual(await d.go(60e3, (set) => set(end)), { code: EXIT.partial, out: `the digest\nreport: ${join(d.dir, 'report.md')}\n`, slept: [2000] });
   assert.deepEqual([existsSync(join(c.dir, 'wait.json')), existsSync(join(d.dir, 'wait.json'))], [false, false]);
+
+  // a cursor that cannot be saved still gives the line and 75
+  const e = live('wait-e', { step: 'review', calls: [] });
+  mkdirSync(join(e.dir, 'wait.json'));
+  assert.deepEqual(await e.go(60e3), { code: EXIT.running, out: 'now: reviewing the diff\n', slept: [2000] });
 });
 
 test('calls in run.json: one entry per invocation that ran, none for a skipped one', async () => {
