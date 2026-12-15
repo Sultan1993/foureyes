@@ -52,10 +52,13 @@ any later call.
 
 **What is guaranteed, and what is not.**
 
-- *Finished model calls: each one is reported exactly once, by identity.* They
-  are append-only records (`calls.jsonl` lines, `run.json` `calls` entries) and
-  the cursor consumes them by count, so none is skipped however many pile up
-  between two `wait` calls. There is no cap on clauses: a line after a long gap
+- *Finished model calls: each one that a `wait` sees while the run is still
+  going is reported exactly once, by identity.* They are append-only records
+  (`calls.jsonl` lines, `run.json` `calls` entries) and the cursor consumes them
+  by count, so none is skipped however many pile up between two `wait` calls.
+  The limit is the ended-run rule below: calls that finish just before the run
+  ends (in review, the last refutation can be followed by `render` and `done`
+  inside one poll) are never printed as progress. Nothing promises them. There is no cap on clauses: a line after a long gap
   is long once, and that is accepted over dropping a call's identity.
 - *Stage, step and task state: the latest value seen at a poll is reported, once.*
   `wait` reads snapshots. A state that begins and ends between two reads (a
@@ -75,6 +78,14 @@ any later call.
   no progress line is printed. Coalescing happens once per `wait` call, never in
   a loop.
 
+**Injectable sleep, for tests.** Review's poll is 2 seconds, so every early
+return through the CLI costs 2 seconds of coalescing. Both wait functions take
+an optional `sleep` (default: the real timer) and review's `wait` is exported
+with an optional `out` (default: `process.stdout.write`). Unit tests call them
+in-process with a `sleep` that resolves at once and may rewrite `run.json`
+first; that is also how "the run ends during the coalescing sleep" is tested.
+The CLI passes neither option.
+
 The review runner has no per-call record today (`run.log` gets a line only for a
 failed try). `attempt` therefore takes an optional fifth argument, `record`,
 called once after every invocation that actually ran, inside the retry loop,
@@ -91,13 +102,17 @@ Built by a pure function from the cursor, `run.json` and the parsed
 `calls.jsonl` lines:
 
 - One clause per new `calls.jsonl` line, in file order:
-  `<Family> <role>[ task <task>] done (<secs>s)` when `ok` is true,
-  `<Family> <role>[ task <task>] try <attempt> failed (<secs>s)` when it is
+  `<Family> <role>[ task <task + 1>] done (<secs>s)` when `ok` is true,
+  `<Family> <role>[ task <task + 1>] try <attempt> failed (<secs>s)` when it is
   false. `<Family>` is `Claude` for `claude`, `Codex` for `codex`, any other
   value verbatim. `<role>` falls back to the line's `stage` when the line has no
   role. `<secs>` is rounded to a whole number.
+- Task numbers are one-based for the reader. The runner's task ids are
+  zero-based (`run.json` keys and the `task` field of `calls.jsonl`), and the
+  runner itself shows `id + 1` to people. Both clause forms print `id + 1`; the
+  cursor keeps the zero-based keys. Id `0` prints as `task 1`.
 - Then one clause per task whose state differs from the cursor, in `run.json`
-  key order: `task <id> <state>`, both verbatim. A task seen for the first time
+  key order: `task <id + 1> <state>`, the state verbatim. A task seen for the first time
   in state `pending` is recorded in the cursor and produces no clause.
 - Then `now: <label>`, the label for `run.json`'s `stage`. A label names the
   phase, never who or how many are still working: `run.json` does not record
@@ -129,7 +144,7 @@ Built by a pure function from the cursor, `run.json` and the parsed
 Examples: `Codex approach done (114s); now: proposing and weighing approaches`
 (the role is whatever the `calls.jsonl` line holds; the runner writes the Codex
 proposal with its own role name and the formatter does not rename it) and
-`task 3 verifying, task 4 writing; now: implementing the tasks`.
+`task 3 verifying, task 4 writing; now: implementing the tasks` (ids 2 and 3).
 
 The line has no wave number. `run.json` does not hold one and `run.log`'s
 `wave:` line is free text; parsing it is a second source of truth for one word.
@@ -170,7 +185,8 @@ timeout case is unchanged: `still running: <step>` and 75. A `wait` that finds n
   (the ended-run rule above). The cursor is not read or written for them.
 - CLI flags, defaults (540 seconds), poll intervals (250 ms build, 2000 ms
   review), exit codes, the `RUN:` line.
-- `waitRun(runDir, timeoutMs)` keeps its signature; its result gains an optional
+- `waitRun(runDir, timeoutMs)` is called as today (the new third argument is
+  optional and for tests); its result gains an optional
   `progress` string that `main` prints before the `RUN:` line.
 
 ### 2. Review and investigate run inline
@@ -266,8 +282,10 @@ file's width as long as each grep in Task 4's Verify still matches on one line.
 2. The exit table's row `| 75 | `wait` only: still running, call it again |`
    becomes `| 75 | `wait` only: still running; it printed a progress line, call it again |`.
 3. The `/foureyes-review` section's last paragraph gains, after "(exit 0).":
-   " It runs in your session and posts a progress line as each step and model
-   call finishes."
+   " It runs in your session and posts progress lines while the review runs;
+   what finishes in the last seconds appears only in the report." (Not "as each
+   step finishes": the runner's steps are snapshots and an ended run prints no
+   progress, see "What is guaranteed".)
 4. The `/foureyes-investigate` section's last paragraph gains, after "it changes
    no code.": " It runs in your session and posts a progress line as each step
    starts and finishes."
@@ -277,12 +295,13 @@ contains no quote character):
 
 5. In the build step whose text starts "The coordinator starts build-run in the
    background and waits for it.", that sentence becomes "The coordinator starts
-   build-run in the background, waits for it and posts a progress line whenever
-   a model call, a stage or a task finishes."
+   build-run in the background, waits for it and posts the progress lines the
+   runner reports while it runs."
 6. The review entry's `sub` string gains at its end " It runs in your session
-   and posts a progress line as each step finishes." and the investigate entry's
-   `sub` string gains at its end " It runs in your session and posts a progress
-   line as each step starts and finishes."
+   and posts progress lines while it runs." and the investigate entry's `sub`
+   string gains at its end " It runs in your session and posts a progress line
+   as each step starts and finishes." (True for investigate: its coordinator
+   posts the lines itself, with no poll in between.)
 
 `facts` stay (`never interrupts` is still true: it posts, it does not ask).
 - `CHANGELOG.md` is generated from commits and is not edited.
@@ -336,12 +355,13 @@ user's tree.
 
 ## Success criteria
 
-- During a build, every finished model call (each try) appears in exactly one
-  progress line while the run is still going, and the line's `now:` part and
-  task clauses show the latest stage and task states `wait` observed. No event
-  appears twice.
+- During a build, every finished model call (each try) that a `wait` sees while
+  the run is still going appears in exactly one progress line, and the line's
+  `now:` part and task clauses show the latest stage and task states `wait`
+  observed. No event appears twice. Calls that finish as the run ends are not
+  promised as progress.
 - During a review, the same for every model invocation that ran and the latest
-  step observed.
+  step observed, with the same limit.
 - During an investigation, a line when each step starts and when it finishes.
 - Ended, paused and failed runs print and exit exactly as before. Every existing
   test in both runner suites passes unchanged, with one exception: the review
@@ -374,8 +394,8 @@ task 5 writes nothing.
 // cursor: the parsed wait.json or null; state: the parsed run.json; calls: the parsed calls.jsonl lines.
 // line is null when nothing is new.
 export function progress(cursor, state, calls) /* : { line: string | null, cursor: object } */
-// unchanged signature; the result may carry `progress: string`
-export async function waitRun(runDir, timeoutMs)
+// the result may carry `progress: string`; sleep defaults to the real timer and is passed only by tests
+export async function waitRun(runDir, timeoutMs, { sleep } = {})
 ```
 
 stdout of `wait`, exit 75:
@@ -392,6 +412,9 @@ Timeout with nothing new: `no change for <n>s; now: <label>` then the `RUN:` lin
 ```js
 // cursor: the parsed wait.json or null; run: the parsed run.json. line is null when nothing is new.
 export function progress(cursor, run) /* : { line: string | null, cursor: object } */
+// now exported; resolves to the exit code. sleep(ms) and out(text) default to the real timer and
+// process.stdout.write and are passed only by tests
+export async function wait(runDir, timeoutMs, { sleep, out } = {})
 ```
 
 ```js
@@ -452,7 +475,7 @@ Seen in earlier reviews` (33h); in investigate `SKILL.md` everything checks
 - Existing tests and existing prose-contract checks are not weakened or deleted; a check whose pinned text this spec changes is updated to the new text.
 - Match the surrounding style of each file; change only the lines this spec needs.
 - Skill and README prose: plain sentences, no em-dash chains, no marketing tone.
-- A test must not sleep for a full default timeout: pass `--timeout` in seconds small enough that the suite's run time grows by under 10 seconds.
+- Test time is bounded by structure, not by a stopwatch. Review: the only test that reaches an early return through the CLI is the updated `wait exits 75 while the run is still going` (about 3 seconds more: one coalescing sleep, one 1-second timeout); every other new review wait case calls the exported `wait` or `progress` in-process with an injected `sleep` that resolves at once. Build: CLI wait cases pass `--timeout 1` or less; in-process cases inject `sleep`. No test waits a default timeout.
 
 ## Tasks
 
@@ -469,7 +492,9 @@ Seen in earlier reviews` (33h); in investigate `SKILL.md` everything checks
 - A fixture where one of two proposer calls has finished and the stage is still `proposals` gives a line whose `now:` part is `proposing and weighing approaches`; no label in the table contains `both` or a count of participants.
 - A first `wait` on a live run with no `wait.json`, no `calls.jsonl` line and no task past `pending` prints `now: <label>` alone, then `RUN: running exit=75 report=-`, exits 75 without waiting for the timeout, and writes `wait.json`.
 - A first `wait` with no `wait.json` on a run that already has `calls.jsonl` lines and tasks past `pending` prints one line carrying a clause for each of them, then the `RUN:` line, and exits 75.
-- When the run ends during the coalescing sleep, `wait` prints only the `RUN:` line of the ended run and its exit code; this is tested through `progress` plus a fixture whose `run.json` is already ended while `calls.jsonl` holds unreported lines.
+- A `run.json` that is already ended while `calls.jsonl` holds unreported lines makes `wait` print only the `RUN:` line of the ended run with its exit code.
+- Task numbers are one-based in both clause forms: a `calls.jsonl` line with `task: 0` and a `run.json` task key `0` both print `task 1`, and `wait.json` keeps the key `0`.
+- A run that ends during the coalescing sleep prints no progress line: `waitRun` called in-process with a `sleep` that rewrites `run.json` to an ended state resolves to that run's summary with no `progress`, and writes no `wait.json`.
 - A second `wait` with nothing new waits its timeout, prints `no change for <n>s; now: <label>` then the `RUN:` line, exits 75 and leaves `wait.json` as it was.
 - After a line is appended to `calls.jsonl` or a task state or the stage changes in `run.json`, the next `wait` prints one line naming exactly the new events and exits 75; the `wait` after that reports none of them.
 - A corrupt `wait.json` is treated as empty; a cursor count above the number of `calls.jsonl` lines is treated as empty.
@@ -479,7 +504,7 @@ Seen in earlier reviews` (33h); in investigate `SKILL.md` everything checks
 **Verify:** `builder sh -c 'node --test skills/foureyes-build/lib/build-run.test.mjs'`
 
 ```json:metadata
-{"files": ["skills/foureyes-build/lib/build-run.mjs", "skills/foureyes-build/lib/build-run.test.mjs"], "modelTier": "standard", "verifyCommand": "builder sh -c 'node --test skills/foureyes-build/lib/build-run.test.mjs'", "acceptanceCriteria": ["progress(cursor, state, calls) is exported and returns { line, cursor } per the Design section: clause forms for ok and failed calls, task clauses, every stage label including `starting` for a missing stage, a verbatim unknown stage, and line === null when nothing is new; ten new calls give ten clauses", "A fixture where one of two proposer calls has finished and the stage is still proposals gives `now: proposing and weighing approaches`; no label contains `both` or a count of participants", "A first wait on a live run with no wait.json, no calls.jsonl line and no task past pending prints `now: <label>` alone, then `RUN: running exit=75 report=-`, exits 75 without waiting for the timeout, and writes wait.json", "A first wait with no wait.json on a run that already has calls.jsonl lines and tasks past pending prints one line carrying a clause for each of them, then the RUN: line, and exits 75", "A run.json that is already ended while calls.jsonl holds unreported lines makes wait print only the RUN: line of the ended run with its exit code", "A second wait with nothing new waits its timeout, prints `no change for <n>s; now: <label>` then the RUN: line, exits 75 and leaves wait.json as it was", "After a calls.jsonl line is appended or a task state or the stage changes, the next wait prints one line naming exactly the new events and exits 75; the wait after that reports none of them", "A corrupt wait.json is treated as empty; a cursor count above the number of calls.jsonl lines is treated as empty", "Complete, partial, failed, paused and dead-runner runs print only the RUN: line and exit as before; the existing wait: test passes unchanged", "The two tests named for build-run.test.mjs in Cross-Task Contracts exist and pass"], "blockedBy": []}
+{"files": ["skills/foureyes-build/lib/build-run.mjs", "skills/foureyes-build/lib/build-run.test.mjs"], "modelTier": "standard", "verifyCommand": "builder sh -c 'node --test skills/foureyes-build/lib/build-run.test.mjs'", "acceptanceCriteria": ["progress(cursor, state, calls) is exported and returns { line, cursor } per the Design section: clause forms for ok and failed calls, task clauses, every stage label including `starting` for a missing stage, a verbatim unknown stage, and line === null when nothing is new; ten new calls give ten clauses", "A fixture where one of two proposer calls has finished and the stage is still proposals gives `now: proposing and weighing approaches`; no label contains `both` or a count of participants", "A first wait on a live run with no wait.json, no calls.jsonl line and no task past pending prints `now: <label>` alone, then `RUN: running exit=75 report=-`, exits 75 without waiting for the timeout, and writes wait.json", "A first wait with no wait.json on a run that already has calls.jsonl lines and tasks past pending prints one line carrying a clause for each of them, then the RUN: line, and exits 75", "A run.json that is already ended while calls.jsonl holds unreported lines makes wait print only the RUN: line of the ended run with its exit code", "Task numbers are one-based in both clause forms: a calls.jsonl line with task: 0 and a run.json task key 0 both print `task 1`, and wait.json keeps the key 0", "A run that ends during the coalescing sleep prints no progress line: waitRun called in-process with a sleep that rewrites run.json to an ended state resolves to that run's summary with no progress, and writes no wait.json", "A second wait with nothing new waits its timeout, prints `no change for <n>s; now: <label>` then the RUN: line, exits 75 and leaves wait.json as it was", "After a calls.jsonl line is appended or a task state or the stage changes, the next wait prints one line naming exactly the new events and exits 75; the wait after that reports none of them", "A corrupt wait.json is treated as empty; a cursor count above the number of calls.jsonl lines is treated as empty", "Complete, partial, failed, paused and dead-runner runs print only the RUN: line and exit as before; the existing wait: test passes unchanged", "The two tests named for build-run.test.mjs in Cross-Task Contracts exist and pass"], "blockedBy": []}
 ```
 
 ### Task 2: review wait returns early with a progress line
@@ -498,6 +523,8 @@ Seen in earlier reviews` (33h); in investigate `SKILL.md` everything checks
 - A first `wait` on a live run with no `wait.json` and an empty `calls` prints `now: <label>` alone, exits 75 without waiting for the timeout, and writes `wait.json`; with `calls` entries already present it prints a clause for each of them.
 - After `step` changes or a `calls` entry is added, the next `wait` prints one line naming exactly the new events and exits 75; the `wait` after that, with nothing new, prints `still running: <step>` at its timeout and exits 75.
 - A corrupt `wait.json` is treated as empty. A finished `run.json` with unreported `calls` entries prints the digest and exits with the run's status, with no progress line.
+- `wait` is exported and takes optional `sleep` and `out`. A run that ends during the coalescing sleep prints no progress line: called in-process with a `sleep` that rewrites `run.json` to a finished state, `wait` passes only the digest to `out`, resolves to the run's exit code and writes no `wait.json`.
+- Apart from the updated existing test, every new wait case runs in-process with an injected `sleep`; none adds a CLI early return.
 - The existing test `wait exits 75 while the run is still going` is updated in place: it first waits until the runner has claimed the run dir (`run.json` exists), then asserts that the first `wait` returns `[EXIT.running, 'now: reviewing the diff\n', '']`, then that a second `wait` with `--timeout 1` returns `[EXIT.running, 'still running: review\n', '']`; the rest of that test (the two call pids, the kill, the failed run) is unchanged.
 - Every other existing test in the file passes unchanged; a finished, failed, dead or never-started run prints and exits exactly as before.
 - The three tests named for `review-run.test.mjs` in Cross-Task Contracts exist and pass.
@@ -505,7 +532,7 @@ Seen in earlier reviews` (33h); in investigate `SKILL.md` everything checks
 **Verify:** `builder sh -c 'node --test skills/foureyes-review/lib/review-run.test.mjs'`
 
 ```json:metadata
-{"files": ["skills/foureyes-review/lib/review-run.mjs", "skills/foureyes-review/lib/review-run.test.mjs"], "modelTier": "standard", "verifyCommand": "builder sh -c 'node --test skills/foureyes-review/lib/review-run.test.mjs'", "acceptanceCriteria": ["attempt calls its optional fifth argument once per invocation that ran, with { attempt, ok, secs }, and never when fn resolved to null; without it attempt behaves as today", "run.json holds calls: [] from the claim on and gains one {stage, family, id?, attempt, ok, secs} entry per invocation that ran; tested for a retry that then answers (two entries), an exhausted family (one entry per try, none for later skipped requests) and a request skipped at the run deadline (none)", "progress(cursor, run) is exported and returns { line, cursor } per the Design section: both clause forms, every step label, a verbatim unknown step, and line === null when nothing is new; ten new entries give ten clauses", "A fixture where one of the two review calls has finished gives `now: reviewing the diff`, and so does a --serial run before any call finished; no label contains `both` or `each`", "A first wait on a live run with no wait.json and an empty calls prints `now: <label>` alone, exits 75 without waiting for the timeout, and writes wait.json; with calls entries already present it prints a clause for each", "After step changes or a calls entry is added, the next wait prints one line naming exactly the new events and exits 75; the wait after that prints `still running: <step>` at its timeout and exits 75", "A corrupt wait.json is treated as empty; a finished run.json with unreported calls prints the digest and exits with the run's status, with no progress line", "The existing test `wait exits 75 while the run is still going` is updated in place: wait for run.json to exist, assert the first wait returns [EXIT.running, 'now: reviewing the diff\\n', ''], then a second wait with --timeout 1 returns [EXIT.running, 'still running: review\\n', '']; the rest of that test is unchanged", "Every other existing test in the file passes unchanged; finished, failed, dead and never-started runs print and exit exactly as before", "The three tests named for review-run.test.mjs in Cross-Task Contracts exist and pass"], "blockedBy": []}
+{"files": ["skills/foureyes-review/lib/review-run.mjs", "skills/foureyes-review/lib/review-run.test.mjs"], "modelTier": "standard", "verifyCommand": "builder sh -c 'node --test skills/foureyes-review/lib/review-run.test.mjs'", "acceptanceCriteria": ["attempt calls its optional fifth argument once per invocation that ran, with { attempt, ok, secs }, and never when fn resolved to null; without it attempt behaves as today", "run.json holds calls: [] from the claim on and gains one {stage, family, id?, attempt, ok, secs} entry per invocation that ran; tested for a retry that then answers (two entries), an exhausted family (one entry per try, none for later skipped requests) and a request skipped at the run deadline (none)", "progress(cursor, run) is exported and returns { line, cursor } per the Design section: both clause forms, every step label, a verbatim unknown step, and line === null when nothing is new; ten new entries give ten clauses", "A fixture where one of the two review calls has finished gives `now: reviewing the diff`, and so does a --serial run before any call finished; no label contains `both` or `each`", "A first wait on a live run with no wait.json and an empty calls prints `now: <label>` alone, exits 75 without waiting for the timeout, and writes wait.json; with calls entries already present it prints a clause for each", "After step changes or a calls entry is added, the next wait prints one line naming exactly the new events and exits 75; the wait after that prints `still running: <step>` at its timeout and exits 75", "A corrupt wait.json is treated as empty; a finished run.json with unreported calls prints the digest and exits with the run's status, with no progress line", "wait is exported and takes optional sleep and out; called in-process with a sleep that rewrites run.json to a finished state, it passes only the digest to out, resolves to the run's exit code and writes no wait.json", "Apart from the updated existing test, every new wait case runs in-process with an injected sleep; none adds a CLI early return", "The existing test `wait exits 75 while the run is still going` is updated in place: wait for run.json to exist, assert the first wait returns [EXIT.running, 'now: reviewing the diff\\n', ''], then a second wait with --timeout 1 returns [EXIT.running, 'still running: review\\n', '']; the rest of that test is unchanged", "Every other existing test in the file passes unchanged; finished, failed, dead and never-started runs print and exit exactly as before", "The three tests named for review-run.test.mjs in Cross-Task Contracts exist and pass"], "blockedBy": []}
 ```
 
 ### Task 3: skills post progress; review and investigate inline
@@ -545,18 +572,19 @@ Seen in earlier reviews` (33h); in investigate `SKILL.md` everything checks
 **Acceptance Criteria:**
 - `README.md` carries replacements 1 to 4 of Design section 3 with exactly that wording (line wrapping aside), and nothing else in the file changes.
 - `docs/index.html` carries replacements 5 and 6 of Design section 3 with exactly that wording, each on the line of the string it extends, and nothing else in the file changes.
-- The page's one inline `<script>` block still compiles.
+- The page holds exactly one inline `<script>` block and it still compiles.
 
-The Verify checks the pinned sentences and compiles the inline script with
-`vm.Script`. That is the same parse check as `node --check`, used here because
-`--check` needs a file and a Verify may not write one. The prose suite runs once
+The Verify checks the pinned sentences, fails unless the page holds exactly one
+inline `<script>` block, and compiles that block with `vm.Script` (constructing
+it parses the source without running it). The extraction and the compile are one
+`node -e` call, so no second process or pipe is needed. The prose suite runs once
 on the combined tree in Task 5; the existing README and site checks do not read
 the sentences this task adds, so this task does not wait for Task 3.
 
-**Verify:** `builder sh -c 'R="$(tr "\n" " " < README.md | tr -s " ")" && echo "$R" | grep -q "it prints a progress line before the" && echo "$R" | grep -q "it printed a progress line, call it again" && [ "$(echo "$R" | grep -o "posts a progress line" | wc -l)" -ge 2 ] && [ "$(grep -c "posts a progress line" docs/index.html)" -ge 3 ] && node -e "const h=require(\"fs\").readFileSync(\"docs/index.html\",\"utf8\");for(const m of h.matchAll(/<script[^>]*>([^]*?)<.script>/g))new (require(\"vm\").Script)(m[1])"'`
+**Verify:** `builder sh -c 'R="$(tr "\n" " " < README.md | tr -s " ")" && echo "$R" | grep -q "it prints a progress line before the" && echo "$R" | grep -q "it printed a progress line, call it again" && echo "$R" | grep -q "posts progress lines while the review runs" && echo "$R" | grep -q "posts a progress line as each step starts and finishes" && [ "$(grep -c "progress line" docs/index.html)" -ge 3 ] && node -e "const h=require(\"fs\").readFileSync(\"docs/index.html\",\"utf8\");const s=[...h.matchAll(/<script[^>]*>([^]*?)<.script>/g)];if(s.length!==1)throw new Error(\"inline scripts: \"+s.length);new (require(\"vm\").Script)(s[0][1])"'`
 
 ```json:metadata
-{"files": ["README.md", "docs/index.html"], "modelTier": "mechanical", "verifyCommand": "builder sh -c 'R=\"$(tr \"\\n\" \" \" < README.md | tr -s \" \")\" && echo \"$R\" | grep -q \"it prints a progress line before the\" && echo \"$R\" | grep -q \"it printed a progress line, call it again\" && [ \"$(echo \"$R\" | grep -o \"posts a progress line\" | wc -l)\" -ge 2 ] && [ \"$(grep -c \"posts a progress line\" docs/index.html)\" -ge 3 ] && node -e \"const h=require(\\\"fs\\\").readFileSync(\\\"docs/index.html\\\",\\\"utf8\\\");for(const m of h.matchAll(/<script[^>]*>([^]*?)<.script>/g))new (require(\\\"vm\\\").Script)(m[1])\"'", "acceptanceCriteria": ["README.md carries replacements 1 to 4 of Design section 3 with exactly that wording (line wrapping aside), and nothing else in the file changes", "docs/index.html carries replacements 5 and 6 of Design section 3 with exactly that wording, each on the line of the string it extends, and nothing else in the file changes", "The page's one inline <script> block still compiles"], "blockedBy": []}
+{"files": ["README.md", "docs/index.html"], "modelTier": "mechanical", "verifyCommand": "builder sh -c 'R=\"$(tr \"\\n\" \" \" < README.md | tr -s \" \")\" && echo \"$R\" | grep -q \"it prints a progress line before the\" && echo \"$R\" | grep -q \"it printed a progress line, call it again\" && echo \"$R\" | grep -q \"posts progress lines while the review runs\" && echo \"$R\" | grep -q \"posts a progress line as each step starts and finishes\" && [ \"$(grep -c \"progress line\" docs/index.html)\" -ge 3 ] && node -e \"const h=require(\\\"fs\\\").readFileSync(\\\"docs/index.html\\\",\\\"utf8\\\");const s=[...h.matchAll(/<script[^>]*>([^]*?)<.script>/g)];if(s.length!==1)throw new Error(\\\"inline scripts: \\\"+s.length);new (require(\\\"vm\\\").Script)(s[0][1])\"'", "acceptanceCriteria": ["README.md carries replacements 1 to 4 of Design section 3 with exactly that wording (line wrapping aside), and nothing else in the file changes", "docs/index.html carries replacements 5 and 6 of Design section 3 with exactly that wording, each on the line of the string it extends, and nothing else in the file changes", "The page holds exactly one inline <script> block and it still compiles"], "blockedBy": []}
 ```
 
 ### Task 5: Prose contracts pass on the combined tree
