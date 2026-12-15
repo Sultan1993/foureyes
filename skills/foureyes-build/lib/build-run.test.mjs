@@ -66,6 +66,7 @@ export function claude(c) {
     return { delayMs: w.delayMs || 0, out: { status: 'DONE', summary: 's', concerns: [], needs: '' }, writes: [{ path: w.path || ('f' + t[1] + '.txt'), content: w.content || ('task ' + t[1] + '\n') }] };
   }
   if (/^# Review of Task/.test(head)) return { out: { spec: 'pass', quality: 'approved', findings: [], ac: [{ criterion: 'ok', proven: true, evidence: 'e' }] } };
+  if (/^# History plan/.test(head) && s.plan) return { out: s.plan }; // without scenario.plan no plan is usable: the history stays raw
   return { out: { status: 'DONE', summary: 's', concerns: [], needs: '' } };
 }
 export function codex(c) {
@@ -235,6 +236,10 @@ test('progress: every new call and task change is a clause, the label names the 
   assert.equal(two.line, 'Claude waves task 1 try 2 failed (3s), task 3 verifying, task 4 writing; now: implementing the tasks');
   assert.deepEqual(two.cursor.tasks, { 0: 'pending', 2: 'verifying', 3: 'writing' });
 
+  // the model a call ran on, when the call names one
+  const named = m.progress(null, { stage: 'draft' }, [call({ model: 'gpt-6.3-astra' }), call({ family: 'claude', role: 'drafter', model: 'fable' }), call({ family: 'claude', role: 'drafter', model: 'claude-opus-5-5' })]);
+  assert.equal(named.line, 'Codex gpt-6.3-astra approach done (114s), Fable drafter done (114s), Claude claude-opus-5-5 drafter done (114s); now: drafting the spec');
+
   const ten = m.progress(one.cursor, { stage: 'proposals' }, [call(), ...Array.from({ length: 10 }, () => call({ family: 'other' }))]);
   assert.equal(ten.line.split('other approach done (114s)').length - 1, 10);
 
@@ -242,7 +247,7 @@ test('progress: every new call and task change is a clause, the label names the 
     workspace: 'preparing the workspace', branch: 'creating the branch', proposals: 'proposing and weighing approaches',
     pick: 'waiting for the choice of approach', draft: 'drafting the spec', 'spec-seam': 'spec under cross-model review',
     derive: 'deriving the task list', waves: 'implementing the tasks', 'code-seam': 'code under cross-model review',
-    final: 'running the final checks', report: 'writing the report', novel: 'novel',
+    final: 'running the final checks', report: 'writing the report', tidy: 'tidying the commit history', novel: 'novel',
   };
   for (const [stage, want] of Object.entries(labels)) assert.equal(m.progress(null, { stage }, []).line, `now: ${want}`);
   assert.equal(m.progress(null, {}, []).line, 'now: starting');
@@ -343,8 +348,8 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
 
 // ---- crash recovery ----
 const KILLS = {
-  'after staging the first commit': { name: 'git', match: '\\sadd -A' },
-  'after staging a task': { name: 'git', match: '\\sadd -A', nth: 3 },
+  'after staging the first commit': { name: 'git', match: '\\sadd (-f )?-A' }, // doc paths are staged with -f
+  'after staging a task': { name: 'git', match: '\\sadd (-f )?-A', nth: 3 },
   'after branch creation': { name: 'git', match: 'checkout -q -b' },
   'right after the first commit': { name: 'git', match: '\\scommit -q' },
   'right after the first task commit': { name: 'git', match: '\\scommit -q', nth: 3 },
@@ -481,4 +486,132 @@ test('a paused run needs its answer file; resumed with the fixture answer it con
   assertBuilt(w, r);
   assert.deepEqual(JSON.parse(readFileSync(join(w.runDir, 'answer.json'), 'utf8')), FIX('answer'));
   assert.match(w.claudeCalls('ASSIGNMENT: A (draft)')[0].stdin, /### 1 — Flat file\nWHAT: w1/);
+});
+
+// ---- tidy: the history rewrite on a killed and resumed run ----
+const PLAN = { single: null, commits: [{ message: 'add f1', files: ['f1.txt'], pieces: [] }, { message: 'add f2', files: ['f2.txt'], pieces: [] }] };
+const IGNORING = { '.gitignore': 'docs/foureyes/\n' };
+const DOCS = [SPEC_PATH, `${SPEC_PATH}.tasks.json`, SPEC_PATH.replace('-design.md', '-approaches.md'), SPEC_PATH.replace('-design.md', '-critique.md')];
+const models = (w) => w.fk.calls().filter((c) => c.name !== 'git');
+const report = (dir) => JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8'));
+const subjects = (w, from = w.base) => sh(w.wt, 'log', '--reverse', '--format=%s', `${from}..HEAD`).split('\n').filter(Boolean);
+const killedInPlan = async (w) => {
+  w.set({ kill: { name: 'claude', match: '^# History plan' } });
+  assert.equal((await BRIEF(w).done).sig, 'SIGKILL');
+  w.set({});
+  const s = w.state();
+  assert.equal(s.status, 'running');
+  assert.equal(s.stage, 'tidy');
+  assert.equal(sh(w.wt, 'rev-parse', 'HEAD'), s.tidy.rawHead);
+  return s;
+};
+
+test('a runner killed during the plan call resumes into a tidied branch: no Verify, no codex call, no claude call but the plan', async () => {
+  const marks = join(tmp(), 'verify.marks');
+  const w = world({ scenario: { plan: PLAN }, tasks: [task(1, { verify: `echo run >> '${marks}'` }), task(2)] });
+  const before = await killedInPlan(w);
+  const verifies = readFileSync(marks, 'utf8');
+  const calls = models(w).length;
+  const r = await w.resume().done;
+  assert.equal(r.code, 0, r.err);
+  assert.equal(lastLine(r), `RUN: complete exit=0 report=${join(w.runDir, 'report.md')}`);
+  const s = w.state();
+  assert.equal(s.history.state, 'tidied', s.history.reason);
+  assert.deepEqual(subjects(w), ['docs(spec): note-store design and build record', 'add f1', 'add f2']);
+  assert.deepEqual(trailers(w), []);
+  assert.equal(sh(w.wt, 'rev-parse', 'HEAD'), s.headSha);
+  assert.equal(sh(w.wt, 'rev-parse', `refs/foureyes/raw/${s.id}`), before.tidy.rawHead);
+  assert.equal(sh(w.wt, 'diff', before.tidy.rawHead, 'HEAD'), '');
+  assert.equal(s.verifiedSha, before.tidy.rawHead);
+  assert.deepEqual(s.verification, before.verification);
+  assert.equal(readFileSync(marks, 'utf8'), verifies, 'no Verify command ran again');
+  const fresh = models(w).slice(calls);
+  assert.deepEqual(fresh.map((c) => [c.name, c.stdin.split('\n')[0]]), [['claude', '# History plan']]);
+  assert.equal(sh(w.wt, 'status', '--porcelain', '--untracked-files=all'), '');
+});
+
+test('a change staged after a kill during the plan call stays staged and the history is kept raw', async () => {
+  const w = world({ scenario: { plan: PLAN } });
+  const before = await killedInPlan(w);
+  writeFileSync(join(w.wt, 'a.txt'), 'mine\n');
+  sh(w.wt, 'add', 'a.txt');
+  const r = await w.resume().done;
+  assert.equal(r.code, 0, r.err);
+  const s = w.state();
+  assert.equal(s.status, 'complete');
+  assert.equal(s.history.state, 'raw');
+  assert.match(s.history.reason, /^precondition: stray path: a\.txt/);
+  assert.equal(sh(w.wt, 'diff', '--cached', '--name-only'), 'a.txt');
+  assert.equal(readFileSync(join(w.wt, 'a.txt'), 'utf8'), 'mine\n');
+  assert.equal(sh(w.wt, 'rev-parse', 'HEAD'), before.tidy.rawHead);
+  assert.deepEqual(report(w.runDir).history, s.history);
+});
+
+test('a runner killed right after the branch swap is finished by resume with no model call; a change staged meanwhile stays staged', async () => {
+  const killedAfterSwap = async (files) => {
+    const w = world({ git: true, files, scenario: { plan: PLAN } });
+    w.set({ kill: { name: 'git', match: 'update-ref refs/heads/' } });
+    assert.equal((await BRIEF(w).done).sig, 'SIGKILL');
+    w.set({});
+    const s = w.state();
+    assert.equal(s.status, 'running');
+    assert.equal(sh(w.wt, 'rev-parse', 'HEAD'), s.tidy.head);
+    assert.notEqual(s.tidy.head, s.tidy.rawHead);
+    assert.equal(s.headSha, s.tidy.rawHead);
+    return w;
+  };
+  await Promise.all([
+    (async () => {
+      const w = await killedAfterSwap();
+      const calls = models(w).length;
+      const r = await w.resume().done;
+      assert.equal(r.code, 0, r.err);
+      assert.equal(models(w).length, calls, 'no model call');
+      const s = w.state();
+      assert.deepEqual([s.status, s.exit], [s.tidy.outcome.status, s.tidy.outcome.exit]);
+      assert.deepEqual([s.status, s.exit], ['complete', 0]);
+      assert.equal(sh(w.wt, 'rev-parse', 'HEAD'), s.tidy.head);
+      assert.equal(s.headSha, s.tidy.head);
+      assert.equal(s.history.state, 'tidied');
+      assert.equal(report(w.runDir).headSha, s.tidy.head);
+      assert.deepEqual(report(w.runDir).history, s.history);
+      assert.equal(sh(w.wt, 'status', '--porcelain', '--untracked-files=all'), '');
+    })(),
+    (async () => {
+      const w = await killedAfterSwap(IGNORING);
+      writeFileSync(join(w.wt, 'a.txt'), 'mine\n');
+      sh(w.wt, 'add', 'a.txt');
+      const r = await w.resume().done;
+      assert.equal(r.code, 0, r.err);
+      const s = w.state();
+      assert.equal(s.history.state, 'tidied', s.history.reason);
+      assert.equal(sh(w.wt, 'rev-parse', `refs/heads/${s.branch}`), s.tidy.head);
+      assert.equal(sh(w.wt, 'diff', '--cached', '--name-only'), 'a.txt');
+      assert.equal(sh(w.wt, 'status', '--porcelain', '--untracked-files=all'), 'M  a.txt');
+      for (const f of DOCS) assert.ok(existsSync(join(w.wt, f)), f);
+    })(),
+  ]);
+});
+
+test('a --spec-only run and then a run of its spec, in a repository that ignores the docs: no bookkeeping commit and no spec doc is left, an unrelated tracked doc stays', async () => {
+  const w = world({ files: IGNORING, scenario: { plan: PLAN } });
+  const old = 'docs/foureyes/specs/old-design.md';
+  mkdirSync(dirname(join(w.wt, old)), { recursive: true });
+  writeFileSync(join(w.wt, old), 'an older design\n');
+  sh(w.wt, 'add', '-f', old); sh(w.wt, 'commit', '-q', '-m', 'an unrelated doc');
+  const start = sh(w.wt, 'rev-parse', 'HEAD');
+  const first = await BRIEF(w, ['--spec-only']).done;
+  assert.equal(first.code, 0, first.err);
+  assert.equal(trailers(w).length, 3);
+  const runDir = join(tmp(), 'run');
+  const r = await w.start(['run', '--worktree', w.wt, '--run-dir', runDir, '--spec', join(w.wt, SPEC_PATH), '--serial']).done;
+  assert.equal(r.code, 0, r.err);
+  const h = report(runDir).history;
+  assert.equal(h.state, 'tidied', h.reason);
+  assert.doesNotMatch(sh(w.wt, 'log', '--format=%B', `${start}..HEAD`), /Foureyes-Step/);
+  assert.deepEqual(subjects(w, start), ['add f1', 'add f2']);
+  assert.deepEqual(sh(w.wt, 'ls-tree', '-r', '--name-only', 'HEAD').split('\n').filter((p) => p.startsWith('docs/')), [old]);
+  assert.equal(sh(w.wt, 'show', `HEAD:${old}`), 'an older design');
+  for (const f of DOCS) assert.ok(existsSync(join(w.wt, f)), f);
+  assert.equal(sh(w.wt, 'status', '--porcelain', '--untracked-files=all'), '');
 });

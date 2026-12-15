@@ -7,7 +7,8 @@ import { join, relative, resolve } from 'node:path';
 import { PARALLEL, okRefute } from '../../foureyes-review/lib/review-run.mjs';
 import { parseTasks, normalizePath } from './plan-viz.mjs';
 import { FIX_ROUNDS, TIER, schedule, composeBrief, strayPaths, stepsDone, okFix, okGate, surfacePaths, renderReport, exitOf } from './build-exec.mjs';
-import { BuildError, EXIT } from './build-core.mjs';
+import { BuildError, EXIT, docPaths, isIgnored } from './build-core.mjs';
+import { DIFF_ARGS, tidyBase, parsePieces, okPlan, buildHistory, checkHistory } from './build-tidy.mjs';
 import { critiqueBlock, parseVerdict, upsertBlock } from './build-plan.mjs';
 import { repair, verifyAll, collide } from './build-stage-exec.mjs';
 
@@ -293,6 +294,12 @@ async function finalPass(ctx, env) {
 const seamRecords = (ctx, seam) => readdirSync(ctx.runDir).map((f) => new RegExp(`^seam-${seam}-r(\\d+)\\.json$`).exec(f)).filter(Boolean)
   .map((m) => ({ k: Number(m[1]), rec: readJson(join(ctx.runDir, m[0])) })).sort((a, b) => a.k - b.k);
 
+// Read again for the terminal reports, so the plan call and its retries are counted.
+function costOf(ctx) {
+  const calls = existsSync(join(ctx.runDir, 'calls.jsonl')) ? readFileSync(join(ctx.runDir, 'calls.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+  return { wallSecs: Math.round((Date.now() - Date.parse(ctx.state.startedAt)) / 1000), claudeCalls: calls.filter((c) => c.family === 'claude').length, codexCalls: calls.filter((c) => c.family === 'codex').length };
+}
+
 function report(ctx, env) {
   const { state } = ctx;
   const blocking = [];
@@ -343,7 +350,6 @@ function report(ctx, env) {
     if (existsSync(f)) evidenceOf[t.id] = readJson(f);
     tasks[t.id] = { state: stateOf(ctx, t) ?? t.raw.status ?? 'pending', subject: t.subject, commits: all.filter((s) => s.task === t.id).map((s) => s.sha.slice(0, 9)) };
   }
-  const calls = existsSync(join(ctx.runDir, 'calls.jsonl')) ? readFileSync(join(ctx.runDir, 'calls.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
   const pick = existsSync(join(ctx.runDir, 'pick.json')) ? readJson(join(ctx.runDir, 'pick.json')) : null;
   const defaults = [
     ...(pick ? [`approach ${pick.chosen} chosen by ${pick.by}`, ...pick.assumptions.map((a) => `assumption: ${a}`)] : []),
@@ -354,13 +360,187 @@ function report(ctx, env) {
     ...state, status, exit, reason, evidence: evidenceOf, tasks, criteria: Object.fromEntries(env.tasks.map((t) => [t.id, t.criteria])),
     open: [...blocking, ...info], defaults,
     surfaces: surfacePaths(ctx.git(['diff', '--name-only', `${state.baseSha}..HEAD`]).out.split('\n').filter(Boolean)),
-    cost: { wallSecs: Math.round((Date.now() - Date.parse(state.startedAt)) / 1000), claudeCalls: calls.filter((c) => c.family === 'claude').length, codexCalls: calls.filter((c) => c.family === 'codex').length },
+    cost: costOf(ctx),
   };
   const { md, json } = renderReport(out);
   ctx.write('report.md', md);
   ctx.write('report.json', `${JSON.stringify(json, null, 2)}\n`);
-  Object.assign(state, { status, exit, reason, endedAt: new Date().toISOString(), headSha: headNow(ctx) });
+  if (['complete', 'single-model'].includes(status)) {
+    // the run stays `running`: tidy saves the terminal status computed here. The raw head is the runner's own last
+    // head, never HEAD read now: a commit made by someone else after the checks fails tidy's precondition instead.
+    ctx.write('report-raw.json', `${JSON.stringify(out)}\n`);
+    Object.assign(state, { stage: 'tidy', tidy: { rawHead: state.headSha, outcome: { status, exit, reason } } });
+    ctx.save();
+    return out;
+  }
+  Object.assign(state, { status, exit, reason, history: json.history, endedAt: new Date().toISOString(), headSha: headNow(ctx) });
   ctx.save();
+  return null;
+}
+
+// ---- tidy: the raw history rewritten into the planned commits ----
+const ZERO = '0'.repeat(40);
+const firstLine = (s) => String(s ?? '').trim().split('\n')[0];
+const names = (r) => r.out.split('\0').filter(Boolean);
+// tidy's log lines are best-effort: a run dir that cannot be written must not stop a put-back
+const note = (ctx, line) => { try { ctx.log(line); } catch { /* the run dir may be what failed */ } };
+
+function writeReports(ctx, raw, history, headSha = ctx.state.headSha) {
+  const { md, json } = renderReport({ ...raw, ...ctx.state.tidy.outcome, headSha, history, cost: costOf(ctx) });
+  ctx.write('report.md', md);
+  ctx.write('report.json', `${JSON.stringify(json, null, 2)}\n`);
+}
+
+// The branch is at the new head and a later step failed: put it back, then report what is really there.
+function recover(ctx, tidied, merged, dropped, err) {
+  const { state } = ctx;
+  const t = state.tidy;
+  const branchRef = `refs/heads/${state.branch}`;
+  const back = ctx.git(['update-ref', branchRef, t.rawHead, t.head]);
+  note(ctx, `tidy: the swap failed (${err.message}); putting the branch back ${back.code === 0 ? 'worked' : `failed: ${firstLine(back.err)}`}`);
+  const kept = `raw head ${t.rawHead} is kept at ${t.rawRef}`;
+  const read = ctx.git(['rev-parse', '-q', '--verify', branchRef]);
+  if (read.code !== 0) return { ...tidied, reason: `recovery-needed: the branch could not be read after the swap; ${kept}` };
+  const at = read.out.trim();
+  state.headSha = at;
+  if (at === t.head) return { ...tidied, reason: `recovery-needed: the index may not match the branch; ${kept}` };
+  const raw = { ...tidied, state: 'raw', commits: [], single: null };
+  if (at !== t.rawHead) return { ...raw, reason: `recovery-needed: the branch moved to ${at} during the swap; ${kept}` };
+  let left = [];
+  if (merged) {
+    const rev = ctx.git(['read-tree', '-m', t.head, t.rawHead]);
+    const staged = ctx.git(['diff', '--cached', '--name-only', '--no-renames', '-z', t.rawHead]);
+    left = rev.code !== 0 || staged.code !== 0 ? dropped : dropped.filter((p) => names(staged).includes(p));
+  }
+  return { ...raw, reason: left.length ? `recovery-needed: the index still stages the removal of ${left.join(', ')}; run git restore --staged on them` : `swap-failed: ${firstLine(err.message)}` };
+}
+
+// After the branch moved to state.tidy.head: the index follows, the terminal reports are written. → history
+function land(ctx, raw) {
+  const { state } = ctx;
+  const t = state.tidy;
+  const tidied = { state: 'tidied', reason: null, rawRef: t.rawRef, rawHead: t.rawHead, commits: t.commits, single: t.single ?? null };
+  const ok = (r, what) => { if (r.code !== 0) throw new Error(firstLine(r.err) || `${what} exited ${r.code}`); return r; };
+  let dropped = [];
+  let merged = false;
+  try {
+    const br = ctx.git(['symbolic-ref', '--short', 'HEAD']);
+    if (br.code !== 0 || br.out.trim() !== state.branch) throw new Error(`${state.branch} is no longer checked out`);
+    // the two trees differ in the dropped doc paths only
+    dropped = names(ok(ctx.git(['diff-tree', '-r', '--name-only', '--no-renames', '-z', t.rawHead, t.head]), 'diff-tree'));
+    // none of them in the index any more: a killed runner's merge had already run
+    if (dropped.length && names(ok(ctx.git(['ls-files', '-z', '--', ...dropped]), 'ls-files')).length) {
+      ok(ctx.git(['read-tree', '-m', t.rawHead, t.head]), 'read-tree');
+    }
+    merged = dropped.length > 0;
+    state.headSha = t.head;
+    writeReports(ctx, raw, tidied);
+    // the terminal save is part of the swap: when it throws, the branch goes back
+    Object.assign(state, { ...t.outcome, history: tidied, endedAt: new Date().toISOString() });
+    ctx.save();
+    return tidied;
+  } catch (e) {
+    return recover(ctx, tidied, merged, dropped, e);
+  }
+}
+
+// Steps 1 to 7. → history; never throws, and before the swap a miss needs no undo.
+async function rewrite(ctx, raw) {
+  const { state } = ctx;
+  const { rawHead } = state.tidy;
+  const ref = `refs/foureyes/raw/${state.id}`;
+  const hist = { state: 'raw', reason: null, rawRef: null, rawHead, commits: [], single: null };
+  let step = 'precondition';
+  const keep = (detail) => ({ ...hist, reason: detail ? `${step}: ${detail}` : step });
+  try {
+    let why = ctx.outsideCheck([]);
+    if (why) return keep(why);
+    const docs = [...new Set([...docPaths(state), critiqueOf(state.specPath)])];
+    const base = tidyBase(ctx, { baseSha: state.baseSha, branch: state.branch, docs });
+    if (base === rawHead) return hist;
+    let dropped;
+    try { dropped = docs.filter((p) => isIgnored(ctx, p) && ctx.git(['cat-file', '-e', `${base}:${p}`]).code !== 0); } catch (e) { note(ctx, `tidy: ${e.message}`); return keep('ignore probe failed'); }
+
+    step = 'backup-failed';
+    const has = ctx.git(['rev-parse', '-q', '--verify', ref]);
+    if (has.code === 0 && has.out.trim() !== rawHead) return keep('the ref holds another commit');
+    if (has.code !== 0) {
+      const r = ctx.git(['update-ref', ref, rawHead, ZERO]);
+      if (r.code !== 0) return keep(firstLine(r.err) || `update-ref exited ${r.code}`);
+    }
+    hist.rawRef = ref;
+
+    step = 'build-failed';
+    const diff = ctx.git([...DIFF_ARGS, base, rawHead]);
+    if (diff.code !== 0) return keep(firstLine(diff.err) || `diff exited ${diff.code}`);
+    const parsed = parsePieces(diff.out, docs);
+    let plan = null;
+    if (parsed.pieces.length) {
+      step = 'no-plan';
+      plan = await ctx.readCall({
+        stage: 'tidy', role: 'history-plan', agent: 'foureyes-history-editor', model: TIER.frontier.model, validate: (x) => okPlan(x, parsed.pieces),
+        input: ['# History plan',
+          `WORKTREE: ${ctx.worktree}\nBASE_SHA: ${base}\nRAW_HEAD_SHA: ${rawHead}\nSPEC_PATH: ${state.specPath}\nTASKS_PATH: ${state.specPath}.tasks.json`,
+          `TASKS:\n${Object.entries(raw.tasks ?? {}).map(([id, t]) => `${Number(id) + 1}. ${t.subject}`).join('\n')}`,
+          `RAW_LOG:\n${ctx.git(['log', '--reverse', '--no-show-signature', '--format=%h %s', '--name-only', `${base}..${rawHead}`]).out.trim()}`,
+          `PIECE_INDEX:\n${parsed.pieces.map((p) => `${p.n} ${p.path} ${p.hunk ?? '(whole file)'} +${p.added} -${p.removed}`).join('\n')}`,
+          ...(diff.out.length <= 200000 ? [`PIECE_TEXT:\n${parsed.pieces.map((p) => `--- piece ${p.n}: ${p.path}\n${p.text}`).join('\n')}`] : []),
+        ].join('\n\n'),
+      });
+      if (!plan) return keep();
+      step = 'build-failed';
+    }
+    const built = buildHistory(ctx, {
+      baseSha: base, rawHead, plan, parsed, keptDocs: docs.filter((p) => !dropped.includes(p)), topic: state.topic,
+      commitPrefix: ctx.opts.commitPrefix, trailers: ctx.opts.trailers ?? [],
+    });
+    if (!built.ok) return keep(firstLine(built.reason));
+
+    step = 'check-failed';
+    const miss = checkHistory(ctx, { baseSha: base, rawHead, head: built.head, dropped, count: built.commits.length });
+    if (miss) return keep(miss);
+
+    // the plan call can take minutes: checked again right before anything is published
+    step = 'precondition';
+    why = ctx.outsideCheck([]);
+    if (why) return keep(why);
+    step = 'swap-failed';
+    Object.assign(state.tidy, { base, rawRef: ref, head: built.head, commits: built.commits, single: plan?.single ?? null });
+    writeReports(ctx, raw, { ...hist, state: 'tidied', commits: built.commits, single: state.tidy.single }, built.head);
+    ctx.save(); // headSha still names the raw head: a kill before the swap resumes from step 1
+    const up = ctx.git(['update-ref', `refs/heads/${state.branch}`, built.head, rawHead]);
+    if (up.code !== 0) return keep(firstLine(up.err) || `update-ref exited ${up.code}`);
+    return land(ctx, raw);
+  } catch (e) {
+    note(ctx, `tidy: ${e.stack ?? e}`);
+    return keep(step === 'no-plan' ? '' : firstLine(e.message));
+  }
+}
+
+// Never changes the run's status or exit, and nothing it throws reaches the caller.
+async function tidy(ctx, readRaw) {
+  const { state } = ctx;
+  const t = state.tidy;
+  let raw = { ...state };
+  let history = { state: 'raw', reason: null, rawRef: null, rawHead: t.rawHead, commits: [], single: null };
+  try {
+    raw = readRaw();
+    history = t.head && t.head !== t.rawHead && headNow(ctx) === t.head ? land(ctx, raw) : await rewrite(ctx, raw);
+    // land wrote the reports and saved the terminal state: writing them again would truncate files a waiting
+    // coordinator may already be reading
+    if (history === state.history) return;
+  } catch (e) {
+    note(ctx, `tidy: ${e.stack ?? e}`);
+    history.reason = `precondition: ${firstLine(e.message)}`;
+  }
+  try { writeReports(ctx, raw, history); } catch (e) { note(ctx, `tidy: the report could not be written: ${e.message}`); }
+  Object.assign(state, { ...t.outcome, history, endedAt: new Date().toISOString() });
+  try { ctx.save(); } catch (e) { note(ctx, `tidy: the state could not be saved: ${e.message}`); }
+}
+
+// Called by pipeline() instead of the phases whenever state.tidy is set on a resumed run.
+export async function resumeTidy(ctx) {
+  await tidy(ctx, () => readJson(join(ctx.runDir, 'report-raw.json')));
 }
 
 // → 'continue' | 'stop'. 'stop' with no status change means ctx.stopping(); a stray path, a moved HEAD or a changed
@@ -384,6 +564,7 @@ export async function closePhase(ctx) {
     ctx.save();
   }
   state.stage = 'report';
-  report(ctx, env);
+  const raw = report(ctx, env);
+  if (raw) await tidy(ctx, () => raw);
   return 'continue';
 }

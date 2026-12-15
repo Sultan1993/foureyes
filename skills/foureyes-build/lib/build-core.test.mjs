@@ -171,6 +171,72 @@ test('loadRun checks branch and HEAD before touching anything, then recovers', a
   } finally { try { process.kill(-leftover.pid, 'SIGKILL'); } catch { /* gone */ } }
 });
 
+test('loadRun accepts a tidied head, keeps the index with state.tidy, and still refuses a stranger', () => {
+  const wt = repo();
+  const c = started(wt);
+  writeFileSync(join(wt, 'a.txt'), 'A\n');
+  c.commit({ kind: 'docs', n: 1, paths: ['a.txt'], message: 'docs' });
+  const raw = c.state.headSha;
+  c.close();
+  const base = sh(wt, 'rev-parse', `${raw}^`);
+  const patch = (f) => { const r = JSON.parse(readFileSync(join(c.runDir, 'run.json'), 'utf8')); f(r); writeFileSync(join(c.runDir, 'run.json'), JSON.stringify(r)); };
+  // a rewritten head that is not a descendant of the recorded one
+  sh(wt, 'reset', '-q', '--hard', base);
+  writeFileSync(join(wt, 'a.txt'), 'A\n'); sh(wt, 'add', 'a.txt'); sh(wt, 'commit', '-q', '-m', 'tidied');
+  const head = sh(wt, 'rev-parse', 'HEAD');
+  assert.equal(reason(() => m.loadRun(c.runDir)), 'ambiguous-resume');
+  patch((r) => { r.tidy = { rawHead: raw, head }; });
+  writeFileSync(join(wt, 'b.txt'), 'STAGED\n'); sh(wt, 'add', 'b.txt');
+  const c2 = m.loadRun(c.runDir);
+  assert.equal(c2.state.headSha, head);
+  assert.equal(sh(wt, 'diff', '--cached', '--name-only'), 'b.txt');
+  c2.close();
+  // HEAD at the raw head with state.tidy set: index kept as well
+  sh(wt, 'reset', '-q', '--hard', raw); writeFileSync(join(wt, 'b.txt'), 'STAGED\n'); sh(wt, 'add', 'b.txt');
+  patch((r) => { r.headSha = raw; });
+  m.loadRun(c.runDir).close();
+  assert.equal(sh(wt, 'diff', '--cached', '--name-only'), 'b.txt');
+  // another HEAD is still refused
+  sh(wt, 'reset', '-q'); sh(wt, 'checkout', '-q', 'b.txt');
+  writeFileSync(join(wt, 'x.txt'), 'x'); sh(wt, 'add', 'x.txt'); sh(wt, 'commit', '-q', '-m', 'foreign');
+  assert.equal(reason(() => m.loadRun(c.runDir)), 'ambiguous-resume');
+});
+
+test('a force-added ignored doc path is committed by ctx.commit with a pathspec', () => {
+  const wt = repo();
+  writeFileSync(join(wt, '.gitignore'), 'docs/foureyes/\n'); sh(wt, 'add', '.gitignore'); sh(wt, 'commit', '-q', '-m', 'ig');
+  const c = started(wt);
+  const spec = 'docs/foureyes/specs/2026-12-15-demo-design.md';
+  mkdirSync(join(wt, 'docs/foureyes/specs'), { recursive: true });
+  writeFileSync(join(wt, spec), '# spec\n'); writeFileSync(join(wt, 'docs/foureyes/other.md'), 'x');
+  c.state.specPath = spec;
+  const sha = c.commit({ kind: 'docs', n: 1, paths: [spec], message: 'docs' });
+  assert.equal(sha, sh(wt, 'rev-parse', 'HEAD'));
+  assert.equal(sh(wt, 'show', '--name-only', '--format=', sha), spec);
+  assert.equal(reason(() => c.commit({ kind: 'docs', n: 2, paths: ['docs/foureyes/other.md'], message: 'docs' })), 'git-failed');
+  c.close();
+});
+
+test('isIgnored is true for an ignored path once it is tracked', () => {
+  const wt = repo();
+  writeFileSync(join(wt, '.gitignore'), 'docs/foureyes/\n'); sh(wt, 'add', '.gitignore'); sh(wt, 'commit', '-q', '-m', 'ig');
+  const c = started(wt);
+  mkdirSync(join(wt, 'docs/foureyes'), { recursive: true });
+  writeFileSync(join(wt, 'docs/foureyes/d.md'), 'x');
+  assert.equal(m.isIgnored(c, 'docs/foureyes/d.md'), true);
+  sh(wt, 'add', '-f', 'docs/foureyes/d.md');
+  assert.equal(m.isIgnored(c, 'docs/foureyes/d.md'), true);
+  assert.equal(m.isIgnored(c, 'a.txt'), false);
+  assert.equal(reason(() => m.isIgnored({ git: () => ({ code: 128, out: '', err: 'fatal' }) }, 'a.txt')), 'git-failed');
+  c.close();
+});
+
+test('docPaths lists the set spec docs, with the approaches file beside a handed-in spec', () => {
+  assert.deepEqual(m.docPaths({}), []);
+  assert.deepEqual(m.docPaths({ specPath: 'd/x-design.md', critiquePath: 'd/x-critique.md' }), ['d/x-design.md', 'd/x-approaches.md', 'd/x-critique.md', 'd/x-design.md.tasks.json']);
+  assert.deepEqual(m.docPaths({ specPath: 'd/x-design.md', approachesPath: 'd/y.md' }), ['d/x-design.md', 'd/y.md', 'd/x-design.md.tasks.json']);
+});
+
 test('writerArgs follows the smoke record; read calls resume-capable, JSON, and counted per attempt', async () => {
   const rec = readFileSync(SMOKE, 'utf8');
   const tools = /^WRITER_TOOLS: (.+)$/m.exec(rec)[1];
@@ -395,6 +461,7 @@ test('checkPaths reports each unsafe-path rule and a path-collision', () => {
   assert.ok(out.some((p) => p.detail.startsWith('dir: is a directory')));
   assert.deepEqual(out.filter((p) => p.kind === 'path-collision').map((p) => p.detail), ['link is untracked in the worktree', 'mine.txt is untracked in the worktree']);
   assert.ok(out.every((p) => p.fatal === true));
+  assert.deepEqual(m.checkPaths(c, null, ['ignored.txt']), []);
   const del = m.checkPaths(c, { tasks: [task(1, ['a.txt'], ['b.txt'])] });
   assert.ok(del.some((p) => p.task === 1 && /deletes entry is not in files/.test(p.detail)));
   assert.deepEqual(m.checkPaths(c, { tasks: [task(2, ['src/ok.js', 'a.txt'], ['a.txt'])] }, ['docs/new.md']), []);
