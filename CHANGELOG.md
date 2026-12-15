@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.1](https://github.com/Sultan1993/foureyes/compare/v1.7.0...v1.7.1) (2026-12-15)
+
+
+### Features
+
+* build leaves a clean commit history; progress lines name the model ([#30](https://github.com/Sultan1993/foureyes/issues/30)) ([44c3e45](https://github.com/Sultan1993/foureyes/commit/44c3e45bd830cb3032622e086ae4f20b0e3fd342))
+
 ## [1.7.0](https://github.com/Sultan1993/foureyes/compare/v1.6.0...v1.7.0) (2026-12-15)
 
 
