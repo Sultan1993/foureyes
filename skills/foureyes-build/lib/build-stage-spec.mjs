@@ -306,6 +306,9 @@ async function fromBrief(ctx) {
     const atBase = known.find((p) => ctx.git(['cat-file', '-e', `${state.baseSha}:${p}`]).code === 0);
     if (bad.length) throw new Stop(bad[0].kind, bad.map((p) => p.detail).join('; '));
     if (atBase) throw new Stop('path-collision', `${atBase} already exists in the repository`);
+    // An ignored file is invisible to the untracked list; a resume's own draft (specPath recorded) is no collision.
+    const onDisk = !state.specPath && known.find((p) => existsSync(join(ctx.worktree, p)));
+    if (onDisk) throw new Stop('path-collision', `${onDisk} already exists on disk`);
     state.specPath = specPath;
     state.approachesPath = approachesPath;
     state.critiquePath = `${base()}-critique.md`;

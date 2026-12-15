@@ -311,6 +311,8 @@ const CMD=[
   d:'The first time anyone sees all the work together. Claude fact-checks each Critical or Important finding first: one with a fact against it is rejected, one confirmed but only Minor (a latent defect nothing reaches yet) is listed and not fixed, and the rest are fixed and re-checked. Up to two rounds (--code-rounds).'},
  {id:'12',ph:'act',t:'The final pass',a:['det'],
   d:'Every Verify command, every gate and any --barrier command runs once more on the final head. The run counts as verified only when one pass is all green on exactly that commit.'},
+ {id:'13',ph:'act',t:'Tidy the commit history',a:['fable','det'],
+  d:'Only a complete run. The step commits so far are the run&rsquo;s working record, not the branch you get: Claude reads them and plans a series of clean commits, review fixes folded into what they fix, bookkeeping commits gone, churn shown only in its final form. The script builds them from the final diff and moves the branch only when the new head holds exactly the verified code. The raw commits stay at refs/foureyes/raw/&lt;run id&gt;; a partial or failed run keeps its raw history. The spec docs become one docs(spec) commit, or are left out where the repository git-ignores docs/foureyes.'},
  {id:'F',ph:'finish',t:'You decide where it goes',a:['you'],
   d:'The report names each criterion with its proof, what is still open, and which Codex steps ran. Then the coordinator offers to open a pull request, merge, or leave the branch alone. The runner never pushes, merges or opens a pull request, and neither does the coordinator unasked.'}]},
 

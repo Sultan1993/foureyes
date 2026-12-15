@@ -302,8 +302,12 @@ function makeCtx({ state, runDir, opts, env, runLock, runToken, verifyLock }) {
       try { lstatSync(join(state.worktree, p)); return true; } catch { return git(['cat-file', '-e', `HEAD:${p}`]).code === 0; }
     });
     if (!real.length) return null;
-    const add = git(['add', '-A', '--', ...real]);
-    if (add.code !== 0) throw new BuildError('git-failed', `add: ${add.err.trim()}`);
+    const docs = docPaths(state);
+    for (const [force, set] of [[true, real.filter((p) => docs.includes(p))], [false, real.filter((p) => !docs.includes(p))]]) {
+      if (!set.length) continue;
+      const add = git(['add', ...(force ? ['-f'] : []), '-A', '--', ...set]);
+      if (add.code !== 0) throw new BuildError('git-failed', `add: ${add.err.trim()}`);
+    }
     if (git(['diff', '--cached', '--quiet', 'HEAD', '--', ...real]).code === 0) return null;
     const trailers = [trailerOf(state.id, kind, task, n), ...(opts.trailers ?? [])].join('\n');
     const msg = `${opts.commitPrefix ? `${opts.commitPrefix} ` : ''}${message}`;
@@ -440,6 +444,8 @@ export function openRun(opts) {
     untracked: [], topic: opts.topic ?? null, date: new Date().toISOString().slice(0, 10), specPath: null,
     opts: JSON.parse(JSON.stringify({ ...opts, env: undefined })), tasks: {},
     sol: { proposal: null, spec: null, code: null }, exit: null,
+    // raw until a tidy stage says otherwise: every terminal run.json carries it, an early failure included
+    history: { state: 'raw', reason: null, rawRef: null, rawHead: null, commits: [], single: null },
   };
   const ctx = makeCtx({ state, runDir, opts, env, runToken, ...dirs });
   ctx.save();
@@ -510,7 +516,8 @@ export function loadRun(runDir, extra = {}) {
     }
     const head = ctx.git(['rev-parse', 'HEAD']).out.trim();
     const from = state.headSha ?? state.baseSha;
-    if (head !== from) {
+    if (state.tidy?.head && head === state.tidy.head) state.headSha = head;
+    else if (head !== from) {
       const ours = ctx.git(['merge-base', '--is-ancestor', from, head]).code === 0
         && ctx.git(['rev-list', `${from}..${head}`]).out.trim().split('\n').every((sha) => new RegExp(`^Foureyes-Step: ${state.id} `, 'm').test(ctx.git(['log', '-1', '--format=%B', sha]).out));
       if (!ours) throw new BuildError('ambiguous-resume', `HEAD ${head.slice(0, 9)} is not the recorded ${String(from).slice(0, 9)} or a descendant made by this run`);
@@ -519,12 +526,28 @@ export function loadRun(runDir, extra = {}) {
     } else if (state.branch === null && current !== expected) state.branch = current;
   } catch (e) { ctx.close(); throw e; }
   ctx.killed = killLeftovers(state.worktree);
-  ctx.git(['reset', '-q']);
+  if (!state.tidy) ctx.git(['reset', '-q']);
   ctx.steps = state.baseSha ? stepsOf(ctx, state.baseSha) : [];
   state.status = 'running';
   state.pid = process.pid;
   ctx.save();
   return ctx;
+}
+
+// ---- spec docs ----
+// The run's spec-doc paths that are set; a handed-in spec's approaches file is the one beside it.
+export function docPaths(state) {
+  const { specPath, approachesPath, critiquePath } = state;
+  const beside = specPath ? (/\.md$/.test(specPath) ? specPath.replace(/(-design)?\.md$/, '-approaches.md') : `${specPath}-approaches.md`) : null;
+  return [...new Set([specPath, approachesPath ?? beside, critiquePath, specPath ? `${specPath}.tasks.json` : null].filter(Boolean).map(normalizePath))];
+}
+
+// check-ignore refuses literal pathspecs; --no-index answers the same for a tracked path.
+export function isIgnored(ctx, path) {
+  const r = ctx.git(['check-ignore', '-q', '--no-index', '--', path], { GIT_LITERAL_PATHSPECS: '0' });
+  if (r.code === 0) return true;
+  if (r.code === 1) return false;
+  throw new BuildError('git-failed', `check-ignore ${path}: ${(r.err ?? '').trim() || `exit ${r.code}`}`);
 }
 
 // ---- path rules ----
@@ -557,7 +580,7 @@ export function checkPaths(ctx, tasksJson, extraPaths = []) {
     const real = realish(full);
     if (!inside(real, realpathSync(wt))) bad('resolves outside the worktree');
     // check-ignore refuses literal pathspecs; the glob characters are already rejected above
-    if (ctx.git(['check-ignore', '-q', '--', p], { GIT_LITERAL_PATHSPECS: '0' }).code === 0) bad('is git-ignored');
+    if (task !== null && ctx.git(['check-ignore', '-q', '--', p], { GIT_LITERAL_PATHSPECS: '0' }).code === 0) bad('is git-ignored');
     if (ctx.state.untracked.includes(p)) add('path-collision', task, `${p} is untracked in the worktree`);
   };
   for (const t of tasksJson?.tasks ?? []) {

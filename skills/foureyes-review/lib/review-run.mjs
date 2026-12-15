@@ -33,6 +33,13 @@ const sandbox = (worktree) => JSON.stringify({ sandbox: {
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const FAMILIES = ['claude', 'codex'];
 const MODEL_NAME = { claude: 'Claude', codex: 'Codex' };
+// The model a call ran on, as people name it: a Claude alias by its name (Fable, Sonnet), anything else after
+// its family (Codex gpt-6.3-astra); the family alone when the call names no model.
+export function modelName({ family, model }) {
+  const fam = MODEL_NAME[family] ?? family;
+  if (!model) return fam;
+  return family === 'claude' && /^[a-z]+$/.test(model) ? model[0].toUpperCase() + model.slice(1) : `${fam} ${model}`;
+}
 const EXIT_OF = { complete: EXIT.complete, 'single-model': EXIT.singleModel, partial: EXIT.partial, failed: EXIT.failed };
 const str = (s) => typeof s === 'string' && s.trim() !== '';
 const sev = (s) => typeof s === 'string' && Object.hasOwn(SEVERITY_RANK, s);
@@ -316,7 +323,7 @@ async function review(opts, runDir, state, save) {
       const o = { timeoutMs: Math.min(opts.callTimeoutMs ?? CALL_TIMEOUT_MS, left) };
       return family === 'claude' ? claude(AGENT[stage], input, worktree, claudeModel, o) : codex(stage, input, worktree, codexModel, o);
     };
-    const record = (c) => save({ calls: [...state.calls, { stage, family, ...(id ? { id } : {}), ...c }] });
+    const record = (c) => save({ calls: [...state.calls, { stage, family, model: family === 'claude' ? claudeModel : codexModel, ...(id ? { id } : {}), ...c }] });
     const answer = await attempt([stage, family, id].filter(Boolean).join(' '), start, usable, log, record);
     if (!answer) {
       down.add(family);
@@ -399,7 +406,7 @@ const STEP_LABEL = {
 // What the run did since the cursor, as one line; line is null when nothing is new.
 export function progress(cursor, run) {
   const calls = run.calls ?? [];
-  const clauses = calls.slice(cursor?.calls ?? 0).map((c) => `${MODEL_NAME[c.family] ?? c.family} ${[c.stage, c.id].filter(Boolean).join(' ')} ${c.ok ? 'done' : `try ${c.attempt} failed`} (${Math.round(c.secs)}s)`);
+  const clauses = calls.slice(cursor?.calls ?? 0).map((c) => `${modelName(c)} ${[c.stage, c.id].filter(Boolean).join(' ')} ${c.ok ? 'done' : `try ${c.attempt} failed`} (${Math.round(c.secs)}s)`);
   const line = clauses.length || run.step !== cursor?.step
     ? `${clauses.length ? `${clauses.join(', ')}; ` : ''}now: ${STEP_LABEL[run.step] ?? run.step}`
     : null;

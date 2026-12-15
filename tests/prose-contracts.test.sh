@@ -310,7 +310,7 @@ echo "--- effort is actually applied, not merely tabulated ---"
 # of turns, inherited from the session — including Sonnet implementers, where
 # high effort buys Opus-class cost at lower fidelity. Frontmatter is the only
 # mechanism that works (Anthropic's own claude-security plugin pins it too).
-for a in drafter implementer implementer-frontier task-reviewer approach-arbiter review-critic refute-critic; do
+for a in drafter implementer implementer-frontier task-reviewer approach-arbiter review-critic refute-critic history-editor; do
   check "27a $a pins effort in frontmatter" \
     'awk "/^---/{n++} n==1 && /^effort:/{print}" "$AG/foureyes-'"$a"'.md" | grep -q .'
 done
@@ -461,10 +461,15 @@ check "33j the skill dispatches no review agent and calls no wrapper or synth" \
 check "33k the run starts in the background with the scope and the prior file" \
   'grep -q "run_in_background: true" "$RV" && grep -q "node \"\$RUNNER\" run " "$RV" && grep -q -- "--prior \"\$RUN/prior.json\"" "$RV" && grep -q "prior \"\$RUNS\" \"\$SCOPE\"" "$RV"'
 check "33l wait loops with timeout 600000 until the status is not 75" \
-  'grep -q "\"\$RUNNER\" wait \"\$RUN\"" "$RV" && has "$RV" "timeout: 600000" && has "$RV" "exit status is 75"'
+  'grep -q "\"\$RUNNER\" wait \"\$RUN\"; echo \"wait exit=\$?\"" "$RV" && has "$RV" "timeout: 600000" && has "$RV" "exit status it prints is 75"'
+
+echo "--- build: the history editor plans, never writes ---"
+HE="$AG/foureyes-history-editor.md"
+check "34a history editor exists, is read-only, and keeps its three rules" \
+  '[ -f "$HE" ] && ! grep "^tools:" "$HE" | grep -qE "\bWrite\b|\bEdit\b" && has "$HE" "owned exactly once" && has "$HE" "never squash" && has "$HE" "git show"'
 
 echo "--- read-only agents stay read-only ---"
-for a in approach-critic approach-arbiter investigate-critic spec-critic code-critic task-reviewer review-critic refute-critic dedupe-critic scout investigator investigator-deep; do
+for a in approach-critic approach-arbiter investigate-critic spec-critic code-critic task-reviewer review-critic refute-critic history-editor dedupe-critic scout investigator investigator-deep; do
   check "9 $a has no Write/Edit tool" \
     '! grep "^tools:" "$AG/foureyes-'"$a"'.md" | grep -qE "\bWrite\b|\bEdit\b"'
 done
@@ -562,7 +567,7 @@ check "35d it starts the runner in the background with --ask approach" \
 check "35e it passes a barrier only when the project names one" \
   'has "$BD" "pass it as .--barrier" && has "$BD" "pass none and invent none"'
 check "35f it loops wait --timeout 540 until the status is not 75" \
-  'grep -q "^node \"<RUNNER>\" wait --run-dir \"<RUN_DIR>\" --timeout 540\$" "$BD" && has "$BD" "for as long as the exit status is 75"'
+  'grep -q "^node \"<RUNNER>\" wait --run-dir \"<RUN_DIR>\" --timeout 540 || true\$" "$BD" && has "$BD" "for as long as the exit is 75" && has "$BD" "never from the command.s exit code"'
 for row in '75 | `running`' '5 | `paused`' '0 | `complete`' '3 | `single-model`' '4 | `partial`' '2 | `failed`' '0 or 3 | `spec-only`'; do
   check "35g the skill maps '$row' to what the user hears" \
     'grep -q "^| $row | [A-Z]" "$BD"'
@@ -608,7 +613,9 @@ check "36e nothing is pushed or merged unasked" \
 check "36f an authorized push or merge checks the peers and holds the release lock" \
   's4 | grep -q "run .coord status." && s4 | grep -q "lands on the default branch, take the release lock first (.coord lock.)" && s4 | grep -q "coord unlock"'
 check "36g an investigation's OUTCOME is written only for a verified head, alone in its commit" \
-  's4 | grep -q "only when the exit was 0 or 3 and .verifiedSha. in .report.json. equals the head" && s4 | grep -q "OUTCOME: fixed by <short verifiedSha>" && s4 | grep -q "commit that one file alone" && grep -q "^git commit -m .* -- \"<report path>\"\$" "$BD"'
+  's4 | grep -q "only when the exit was 0 or 3 and .verifiedSha. in .report.json. equals the head" && s4 | grep -q "OUTCOME: fixed by <short verifiedSha>" && s4 | grep -q "commit that one file alone" && grep -q "^git commit -m .* -- \"<report path>\"\$" "$BD" && s4 | grep -q "history.rawHead" && s4 | grep -q "OUTCOME: fixed by <short headSha>"'
+check "36i the tidied history: who gets it, where the raw commits stay, how it is reported" \
+  's4 | grep -q "the status decides, not the exit code" && s4 | grep -q "refs/foureyes/raw/<run id>" && s4 | grep -q "history.state. in .report.json., never inferred from the exit" && s4 | grep -q "git-ignores .docs/foureyes. a build still runs" && grep -q "refs/foureyes/raw" "$ROOT/README.md" && grep -q "refs/foureyes/raw" "$ROOT/docs/index.html"'
 # The runner's own promise, checked where it could be broken.
 check "36h no file of the runner contains git push" \
   '! grep -rq "git push" "$BL"'

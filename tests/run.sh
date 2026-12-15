@@ -33,6 +33,7 @@ run_suite "build-stage-spec.test.mjs" node --test "$HERE/../skills/foureyes-buil
 run_suite "build-stage-exec.test.mjs" node --test "$HERE/../skills/foureyes-build/lib/build-stage-exec.test.mjs"
 run_suite "build-stage-close.test.mjs" node --test "$HERE/../skills/foureyes-build/lib/build-stage-close.test.mjs"
 run_suite "build-run.test.mjs" node --test "$HERE/../skills/foureyes-build/lib/build-run.test.mjs"
+run_suite "build-tidy.test.mjs" node --test "$HERE/../skills/foureyes-build/lib/build-tidy.test.mjs"
 
 echo "--- summary ---"
 printf '%s\n' "${RESULTS[@]}"
