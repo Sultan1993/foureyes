@@ -511,7 +511,11 @@ check "34j implementers know a fix turn and answer with the implementer JSON" \
   'grep -q "^## A fix turn" "$IM" && grep -q "^{\"status\": \"DONE\", \"summary\": .*\"concerns\": \[\], \"needs\": " "$IM" && grep -q "\"dispositions\"\|\`dispositions\`" "$IM"'
 TR="$AG/foureyes-task-reviewer.md"
 check "34k the reviewer answers with one ac entry per criterion" \
-  'grep -q "^{\"spec\": \"pass\", \"quality\": \"approved\", \"findings\": .*\"ac\": \[{\"criterion\": .*\"proven\": true, \"evidence\": " "$TR" && has "$TR" "one entry per acceptance criterion"'
+  'grep -q "^{\"spec\": \"pass\", \"quality\": \"approved\", \"findings\": .*\"ac\": \[{\"n\": 1, \"proven\": true, \"evidence\": " "$TR" && has "$TR" "exactly one entry per number of .## The numbered criteria."'
+check "34n the drafter lists, and the spec critic checks, every file a task breaks" \
+  'has "$AG/foureyes-drafter.md" "every file the change breaks, not only the ones it is about" && has "$AG/foureyes-spec-critic.md" "stop compiling or passing and is in no Files list of that task = Critical"'
+check "34o build and review run wait exactly as written" \
+  'has "$BD" "Run the command exactly as written and add nothing after it" && has "$RV" "Run it exactly as written and add nothing after it"'
 check "34l the reviewer takes the Verify evidence as proof" \
   'grep -q "^## The Verify evidence is the proof" "$TR" && has "$TR" "The implementer ran nothing"'
 check "34m gate mode maps captured output to each criterion, with no diff" \

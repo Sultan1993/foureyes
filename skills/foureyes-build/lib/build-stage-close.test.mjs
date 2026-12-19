@@ -255,7 +255,7 @@ test('the final pass: a failing Verify leaves no verifiedSha; the report names t
   const ok = fixture({
     opts: { skipCritics: true, barrier: `echo barrier >> '${log}'` },
     tasks: [{ files: ['a1.txt'], verify: `echo t1 >> '${log}'` }, { files: [], verify: `echo gate >> '${log}'`, blockedBy: [] }],
-    script: { gate: [{ out: { ac: [{ criterion: 'c2', proven: true, evidence: 'gate ok' }] } }] },
+    script: { gate: [{ out: { ac: [{ n: 1, proven: true, evidence: 'gate ok' }] } }] },
   });
   ok.ctx.state.tasks[1] = { state: 'pending', session: null, fixRounds: 0, reviewRounds: 0, reason: null };
   await m.closePhase(ok.ctx);
@@ -333,7 +333,7 @@ test('two deferred gates sharing a Verify command are each reviewed and complete
   const fx = fixture({
     opts: { skipCritics: true },
     tasks: [{ files: ['a1.txt'] }, { files: [], verify: 'true' }, { files: [], verify: 'true' }],
-    script: { gate: [{ out: { ac: [{ criterion: 'c2', proven: true, evidence: 'g2' }] } }, { out: { ac: [{ criterion: 'c3', proven: true, evidence: 'g3' }] } }] },
+    script: { gate: [{ out: { ac: [{ n: 1, proven: true, evidence: 'g2' }] } }, { out: { ac: [{ n: 1, proven: true, evidence: 'g3' }] } }] },
   });
   for (const i of [1, 2]) fx.ctx.state.tasks[i] = { state: 'pending', session: null, fixRounds: 0, reviewRounds: 0, reason: null };
   await m.closePhase(fx.ctx);

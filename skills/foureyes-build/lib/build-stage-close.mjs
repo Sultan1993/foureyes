@@ -6,7 +6,7 @@ import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'no
 import { join, relative, resolve } from 'node:path';
 import { okRefute } from '../../foureyes-review/lib/review-run.mjs';
 import { parseTasks, normalizePath } from './plan-viz.mjs';
-import { FIX_ROUNDS, TIER, schedule, composeBrief, strayPaths, stepsDone, okFix, okGate, surfacePaths, renderReport, exitOf, sameCriterion } from './build-exec.mjs';
+import { FIX_ROUNDS, TIER, schedule, composeBrief, strayPaths, stepsDone, okFix, okGate, surfacePaths, renderReport, exitOf, criteriaList, withCriteria } from './build-exec.mjs';
 import { BuildError, EXIT, docPaths, isIgnored } from './build-core.mjs';
 import { DIFF_ARGS, tidyBase, parsePieces, okPlan, buildHistory, checkHistory } from './build-tidy.mjs';
 import { critiqueBlock, parseVerdict, upsertBlock } from './build-plan.mjs';
@@ -238,12 +238,12 @@ async function repairOwner(ctx, env, r, owner) {
 
 // A deferred gate that never ran in a wave: the reviewer in gate mode maps its output to each criterion.
 async function reviewGate(ctx, env, t, r) {
-  const v = await ctx.readCall({
+  const v = withCriteria(await ctx.readCall({
     stage: 'final', role: 'gate', task: t.id, ...REVIEWER, validate: (x) => okGate(x, t.criteria),
-    input: [`# Gate review of Task ${t.n} (gate mode: the task has no files)`, composeBrief(env.spec, t, env.specPath), `## The Verify evidence\n\n${evidence(r.command, r)}`].join('\n\n'),
-  });
+    input: [`# Gate review of Task ${t.n} (gate mode: the task has no files)`, composeBrief(env.spec, t, env.specPath), criteriaList(t.criteria), `## The Verify evidence\n\n${evidence(r.command, r)}`].join('\n\n'),
+  }), t.criteria);
   if (v) ctx.write(`task-${t.n}.review.json`, `${JSON.stringify(v, null, 2)}\n`);
-  const proven = !!v && t.criteria.every((c) => v.ac.find((a) => sameCriterion(a.criterion, c)).proven);
+  const proven = !!v && v.ac.every((a) => a.proven);
   set(ctx, t, proven ? 'completed' : 'open', proven ? null : v ? 'the gate output does not show every criterion' : 'no usable gate review after 3 attempts');
 }
 

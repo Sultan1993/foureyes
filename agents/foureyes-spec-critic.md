@@ -67,6 +67,13 @@ unfounded — do not praise.
    declares them unchanged).
 10. Task completeness — exact paths, a runnable verify, checkable criteria,
     subjects ≤ 60, no placeholders ("TBD", "similar to Task N").
+10b. Missing files — an implementer may edit only its task's Files. For each
+    task, search the repo for what uses the names it adds, changes or removes:
+    callers, code that must handle every case (an exhaustive `when` or `switch`,
+    a mapper), catalogs and registries with the test that checks them, existing
+    tests, snapshots, fakes and shared test helpers. A file that will stop
+    compiling or passing and is in no Files list of that task = Critical; name
+    the file, the line that breaks and the task that needs it.
 11. Tier sanity — tier reflects the judgment the task needs: mechanical only
     when fully determined by contracts + criteria (scaffold, renames, copying
     verified bytes); standard when writing code from a goal; frontier for

@@ -3,22 +3,26 @@ import assert from 'node:assert/strict';
 import * as m from './build-exec.mjs';
 
 test('build-exec exports its contract names', () => {
-  for (const n of ["FIX_ROUNDS", "REVIEW_ROUNDS", "TIER", "resolveModel", "schedule", "composeBrief", "strayPaths", "stepsDone", "okImplementer", "okReview", "reviewPassed", "okGate", "okFix", "surfacePaths", "renderReport", "exitOf", "sameCriterion"]) assert.ok(n in m, n);
+  for (const n of ["FIX_ROUNDS", "REVIEW_ROUNDS", "TIER", "resolveModel", "schedule", "composeBrief", "strayPaths", "stepsDone", "okImplementer", "okReview", "reviewPassed", "okGate", "okFix", "surfacePaths", "renderReport", "exitOf", "criteriaList", "withCriteria"]) assert.ok(n in m, n);
 });
 
 const fence = o => '```json:metadata\n' + JSON.stringify(o) + '\n```';
 
-// FitJournal, 2026-12-15: 21 of 30 reviews were thrown away because the reviewer quoted the criteria from the
-// spec's markdown (code marks, quotes) and the task list holds them plain.
-test('a criterion quoted back with code marks, emphasis or quotes is the same criterion; another text is not', () => {
-  const crit = ['SignOut dispatched while isGuest is true emits nothing', 'Shows a Delete all data row with android:allowBackup=true'];
-  const ac = (texts) => texts.map((criterion) => ({ criterion, proven: true, evidence: 'test X' }));
-  const v = { spec: 'pass', quality: 'approved', findings: [], ac: ac(['`SignOut` dispatched while `isGuest` is true emits nothing', 'Shows a **"Delete all data"** row with  `android:allowBackup=“true”`']) };
+// 2026-12-15 to 12-19: 220 valid reviews were thrown away because the spec words a criterion one way in its bullets
+// and another way in the fence, and the runner matched the text.
+test('criteria are answered by number: the list shows them, the answer needs each number once, the text comes back', () => {
+  const crit = ['The list shows picker mode', 'Every  name\nexists'];
+  assert.match(m.criteriaList(crit), /\n1\. The list shows picker mode\n2\. Every name exists$/);
+  const e = (n, o) => ({ n, proven: true, evidence: `e${n}`, ...o });
+  const v = { spec: 'pass', quality: 'approved', findings: [], ac: [e(2, { criterion: 'in the words of the bullets' }), e(1)] };
   assert.equal(m.okReview(v, crit), true);
-  assert.equal(m.reviewPassed(v, crit), true);
   assert.equal(m.okGate({ ac: v.ac }, crit), true);
-  assert.equal(m.okReview({ ...v, ac: ac(['SignOut dispatched while isGuest is false emits nothing', crit[1]]) }, crit), false);
-  assert.equal(m.okReview({ ...v, ac: ac([crit[0], crit[0]]) }, crit), false);
+  for (const ac of [[e(1)], [e(1), e(1)], [e(1), e(2), e(3)], [e(1), e(3)], [e('1'), e(2)], [e(1), { criterion: crit[1], proven: true, evidence: 'e' }]]) assert.equal(m.okReview({ ...v, ac }, crit), false, JSON.stringify(ac));
+  const w = m.withCriteria(v, crit);
+  assert.deepEqual(w.ac, [{ criterion: crit[0], proven: true, evidence: 'e1' }, { criterion: crit[1], proven: true, evidence: 'e2' }]);
+  assert.equal(m.reviewPassed(w), true);
+  assert.equal(m.withCriteria(null, crit), null);
+  assert.equal(m.reviewPassed(null), false);
 });
 const T = (id, files, blockedBy = [], extra = {}) => ({
   id, subject: `Task ${id + 1}`, blockedBy, status: extra.status,
@@ -95,22 +99,19 @@ test('validators accept contract shapes and reject bad ones', () => {
   assert.ok(m.okImplementer(imp));
   assert.ok(!m.okImplementer({ ...imp, summary: undefined }));
   assert.ok(!m.okImplementer({ ...imp, status: 'MAYBE' }));
-  const ac = [{ criterion: 'c1', proven: true, evidence: 'e' }];
+  const ac = [{ n: 1, proven: true, evidence: 'e' }];
   const rev = { spec: 'pass', quality: 'approved', findings: [{ severity: 'Minor', text: 't' }], ac };
-  assert.ok(m.okReview(rev));
-  assert.ok(!m.okReview({ ...rev, ac: undefined }));
-  assert.ok(!m.okReview({ ...rev, quality: 'meh' }));
+  assert.ok(!m.okReview({ ...rev, ac: undefined }, ['c1']));
+  assert.ok(!m.okReview({ ...rev, quality: 'meh' }, ['c1']));
   assert.ok(m.okReview(rev, ['c1']));
   assert.ok(!m.okReview({ ...rev, ac: [] }, ['c1']));
   assert.ok(!m.okReview(rev, ['c1', 'c2']));
   assert.ok(!m.okReview({ ...rev, ac: [...ac, ac[0]] }, ['c1']));
-  assert.ok(m.reviewPassed(rev, ['c1']));
-  assert.ok(!m.reviewPassed({ ...rev, ac: [] }, ['c1']), 'ac: [] is not a pass');
-  assert.ok(!m.reviewPassed({ ...rev, ac: [{ ...ac[0], proven: false }] }, ['c1']), 'unproven criterion');
-  assert.ok(!m.reviewPassed({ ...rev, ac: [{ ...ac[0], criterion: 'other' }] }, ['c1']), 'inexact string');
-  assert.ok(!m.reviewPassed({ ...rev, spec: 'fail' }, ['c1']));
+  assert.ok(m.reviewPassed(rev));
+  assert.ok(!m.reviewPassed({ ...rev, ac: [{ ...ac[0], proven: false }] }), 'unproven criterion');
+  assert.ok(!m.reviewPassed({ ...rev, spec: 'fail' }));
   for (const evidence of ['', '  \n']) {
-    assert.ok(!m.reviewPassed({ ...rev, ac: [{ ...ac[0], evidence }] }, ['c1']), 'proven with blank evidence');
+    assert.ok(!m.okReview({ ...rev, ac: [{ ...ac[0], evidence }] }, ['c1']), 'proven with blank evidence');
     assert.ok(!m.okGate({ ac: [{ ...ac[0], evidence }] }, ['c1']), 'gate proven with blank evidence');
   }
   assert.ok(m.okGate({ ac }, ['c1']));

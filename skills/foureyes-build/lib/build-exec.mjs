@@ -127,11 +127,17 @@ export function stepsDone(logText, runId) {
 
 const isObj = x => x !== null && typeof x === 'object' && !Array.isArray(x);
 const isStr = x => typeof x === 'string';
-// A criterion as a model quotes it back: it reads the spec's markdown, where code marks, emphasis and quotes are
-// formatting the task list's plain copy does not have. Exact text never matched those, so every retry failed alike.
+// The reviewer answers by number, never by text: a spec states each criterion twice (the bullets and the metadata
+// fence) and words the copies differently in most tasks, so a match on the text threw valid reviews away.
+export const criteriaList = criteria => `## The numbered criteria\n\nAnswer with one \`ac\` entry per number.\n\n${criteria.map((c, i) => `${i + 1}. ${String(c).replace(/\s+/g, ' ').trim()}`).join('\n')}`;
+const okAc = (a, criteria) => Array.isArray(a) && a.length === criteria.length
+  && criteria.every((_, i) => a.filter(e => isObj(e) && e.n === i + 1 && typeof e.proven === 'boolean' && isStr(e.evidence) && (!e.proven || e.evidence.trim() !== '')).length === 1);
+// An accepted answer with the task's own criterion text in place of the numbers; null stays null.
+export const withCriteria = (v, criteria) => v && {
+  ...v, ac: criteria.map((criterion, i) => { const { proven, evidence } = v.ac.find(e => e.n === i + 1); return { criterion, proven, evidence }; }),
+};
+// Only for the review files of a run started before answers were numbered: they hold the reviewer's own quote.
 const plainCriterion = s => String(s).replace(/[`*"“”]/g, '').replace(/\s+/g, ' ').trim();
-export const sameCriterion = (a, b) => plainCriterion(a) === plainCriterion(b);
-const okAc = a => Array.isArray(a) && a.every(e => isObj(e) && isStr(e.criterion) && typeof e.proven === 'boolean' && isStr(e.evidence) && (!e.proven || e.evidence.trim() !== ''));
 
 export function okImplementer(x) {
   return isObj(x) && ['DONE', 'DONE_WITH_CONCERNS', 'BLOCKED', 'NEEDS_CONTEXT'].includes(x.status)
@@ -139,20 +145,19 @@ export function okImplementer(x) {
     && (x.needs === undefined || x.needs === null || isStr(x.needs));
 }
 
-// With `criteria` (the task's acceptance criteria): one `ac` entry per criterion, exact strings.
+// One `ac` entry per number of `criteria`, the task's acceptance criteria.
 export function okReview(x, criteria) {
   return isObj(x) && ['pass', 'fail', 'cannot-verify'].includes(x.spec) && ['approved', 'needs-fixes'].includes(x.quality)
-    && Array.isArray(x.findings) && x.findings.every(f => isObj(f) && isStr(f.severity) && isStr(f.text)) && okAc(x.ac)
-    && (!criteria || (x.ac.length === criteria.length && criteria.every(c => x.ac.filter(e => sameCriterion(e.criterion, c)).length === 1)));
+    && Array.isArray(x.findings) && x.findings.every(f => isObj(f) && isStr(f.severity) && isStr(f.text)) && okAc(x.ac, criteria);
 }
 
-// A normal task passes only with both verdicts good and every criterion proven.
-export function reviewPassed(v, criteria) {
-  return okReview(v, criteria) && v.spec === 'pass' && v.quality === 'approved' && v.ac.every(e => e.proven);
+// A normal task passes only with both verdicts good and every criterion proven. v: an accepted answer, or null.
+export function reviewPassed(v) {
+  return !!v && v.spec === 'pass' && v.quality === 'approved' && v.ac.every(e => e.proven);
 }
 
 export function okGate(x, criteria) {
-  return isObj(x) && okAc(x.ac) && criteria.every(c => x.ac.some(e => sameCriterion(e.criterion, c)));
+  return isObj(x) && okAc(x.ac, criteria);
 }
 
 export function okFix(x, findings) {
@@ -177,7 +182,7 @@ export function renderReport(run) {
     id = Number(id);
     const got = ev(id);
     const crit = run.criteria?.[id];
-    const ac = crit ? crit.map(c => got.find(e => sameCriterion(e.criterion, c)) ?? { criterion: c, proven: false, evidence: '' }) : got;
+    const ac = crit ? crit.map(c => got.find(e => plainCriterion(e.criterion) === plainCriterion(c)) ?? { criterion: c, proven: false, evidence: '' }) : got;
     return { n: id + 1, subject: t.subject ?? `task-${id}`, state: t.state, commits: t.commits ?? [], ac };
   });
   const cost = { wallSecs: 0, claudeCalls: 0, codexCalls: 0, ...run.cost };

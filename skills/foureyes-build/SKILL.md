@@ -117,7 +117,10 @@ seconds keep `wait` inside it). It ends with one line, `RUN: <status> exit=<n>
 report=<path|->`, and exits with that number. On exit 75 its output is a progress
 line followed by that `RUN:` line. Read the status and the exit from that `RUN:`
 line, never from the command's exit code: `|| true` is there so that a run still
-going does not show the user a failed command. Call it again for as long as the
+going does not show the user a failed command. Run the command exactly as written
+and add nothing after it: a step such as `[ -f report.md ] && cat report.md` fails
+while there is no report yet, and shows a healthy run as failed. Read the report
+in a call of its own, once the run has ended. Call it again for as long as the
 exit is 75.
 
 | exit | status | what you do and what the user hears |

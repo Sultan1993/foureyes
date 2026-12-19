@@ -151,7 +151,10 @@ Then call `node "$RUNNER" wait "$RUN"; echo "wait exit=$?"` as a foreground Bash
 call with `timeout: 600000`, and call it again for as long as the exit status it
 prints is 75 (still running; it prints a progress line). The `echo` is there so
 that a run still going does not show the user a failed command: read the status
-from the `wait exit=` line, never from the command's own exit code. Post the
+from the `wait exit=` line, never from the command's own exit code. Run it exactly
+as written and add nothing after it: a step such as `[ -f report.md ] && cat
+report.md` fails while there is no report yet, and shows a healthy run as failed.
+Read the report in a call of its own, once the run has ended. Post the
 progress line to the user as text, then call `wait` again. End with the digest and
 the `report.md` path. `wait` exits with the run's status:
 

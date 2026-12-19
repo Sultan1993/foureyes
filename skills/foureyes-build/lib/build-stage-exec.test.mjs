@@ -39,7 +39,7 @@ export async function claude(call) {
   appendFileSync(seenFile, JSON.stringify({ key, i, ev: 'start', t: Date.now(), model: arg('--model'), resume: arg('--resume'), tools: arg('--tools'), bash: call.argv.filter((a) => a.startsWith('Bash(')), stdin: call.stdin }) + '\n');
   await new Promise((r) => setTimeout(r, step.delayMs ?? 0));
   appendFileSync(seenFile, JSON.stringify({ key, i, ev: 'end', t: Date.now() }) + '\n');
-  const out = step.out ?? (kind === 'review' ? { spec: 'pass', quality: 'approved', findings: [], ac: [{ criterion: 'c' + /Task (\d+)/.exec(head)[1], proven: true, evidence: 'e' }] } : kind === 'gate' ? { ac: [] } : { status: 'DONE', summary: 'did it', concerns: [], needs: '' });
+  const out = step.out ?? (kind === 'review' ? { spec: 'pass', quality: 'approved', findings: [], ac: [{ n: 1, proven: true, evidence: 'e' }] } : kind === 'gate' ? { ac: [] } : { status: 'DONE', summary: 'did it', concerns: [], needs: '' });
   return { out, writes: step.writes, exit: step.exit };
 }
 export const codex = () => ({ out: '' });
@@ -54,7 +54,7 @@ appendFileSync(file, JSON.stringify({ label, ev: 'end', t: Date.now() }) + '\\n'
 `);
 
 const BLOCKED = { status: 'BLOCKED', summary: '', concerns: [], needs: 'cannot do it' };
-const needsFixes = (text) => ({ spec: 'fail', quality: 'needs-fixes', findings: [{ severity: 'Important', text }], ac: [{ criterion: 'c1', proven: false, evidence: 'no' }] });
+const needsFixes = (text) => ({ spec: 'fail', quality: 'needs-fixes', findings: [{ severity: 'Important', text }], ac: [{ n: 1, proven: false, evidence: 'no' }] });
 const put = (path, content) => ({ writes: [{ path, content }] });
 
 const taskMd = (t, i) => {
@@ -302,7 +302,7 @@ test('a barrier that changes anything outside --barrier-output fails', async () 
 });
 
 test('a gate others depend on runs after the wave\'s commits; a gate nothing depends on does not run', async () => {
-  const answer = { ac: [{ criterion: 'c2', proven: true, evidence: 'shown' }] };
+  const answer = { ac: [{ n: 1, proven: true, evidence: 'shown' }] };
   const fx = fixture((mark) => ({
     tasks: [
       { files: ['a1.txt'] },
@@ -317,7 +317,10 @@ test('a gate others depend on runs after the wave\'s commits; a gate nothing dep
   assert.deepEqual([1, 2, 3, 4, 5].map(fx.state), ['completed', 'completed', 'completed', 'completed', undefined]);
   assert.equal(fx.marks('gate2').filter((x) => x.ev === 'start').length, 1);
   assert.equal(fx.marks('gate5').length, 0);
-  assert.deepEqual(JSON.parse(fx.runFile('task-2.review.json')), answer);
+  // the saved answer carries the task's own criterion text in place of the number
+  assert.deepEqual(JSON.parse(fx.runFile('task-2.review.json')), { ac: [{ criterion: 'c2', proven: true, evidence: 'shown' }] });
+  assert.match(fx.calls('gate2')[0].stdin, /## The numbered criteria\n[\s\S]*\n1\. c2\n/);
+  assert.match(fx.calls('review1')[0].stdin, /## The numbered criteria\n[\s\S]*\n1\. c1\n/);
   assert.ok(fx.calls('gate2')[0].stdin.includes('Exit code: 0'));
   assert.equal(fx.calls('gate5').length, 0);
   fx.ctx.close();

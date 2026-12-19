@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { PARALLEL } from '../../foureyes-review/lib/review-run.mjs';
 import { parseTasks, normalizePath } from './plan-viz.mjs';
 import {
-  FIX_ROUNDS, REVIEW_ROUNDS, TIER, resolveModel, schedule, composeBrief, strayPaths, stepsDone, okImplementer, okReview, reviewPassed, okGate, sameCriterion,
+  FIX_ROUNDS, REVIEW_ROUNDS, TIER, resolveModel, schedule, composeBrief, strayPaths, stepsDone, okImplementer, okReview, reviewPassed, okGate, criteriaList, withCriteria,
 } from './build-exec.mjs';
 import { BuildError, EXIT } from './build-core.mjs';
 
@@ -246,11 +246,11 @@ const findingsText = (v) => [`spec: ${v.spec}, quality: ${v.quality}`, ...v.find
 // One review on a freshly built diff; the answer replaces task-<N>.review.json.
 async function review(ctx, r) {
   const { t } = r;
-  const v = await ctx.readCall({
+  const v = withCriteria(await ctx.readCall({
     stage: 'waves', role: 'reviewer', task: t.id, ...REVIEWER, validate: (x) => okReview(x, t.criteria),
-    input: [`# Review of Task ${t.n}`, r.brief, `## The diff file\n\n${writeDiff(ctx, t)}`,
+    input: [`# Review of Task ${t.n}`, r.brief, criteriaList(t.criteria), `## The diff file\n\n${writeDiff(ctx, t)}`,
       `## The implementer's summary\n\n${entry(ctx, t).summary ?? '(none)'}`, `## The Verify evidence\n\n${evidence(t.verify, r.ev)}`].join('\n\n'),
-  });
+  }), t.criteria);
   if (v) ctx.write(`task-${t.n}.review.json`, `${JSON.stringify(v, null, 2)}\n`);
   return v;
 }
@@ -268,7 +268,7 @@ async function reviews(ctx, recs) {
     if (ctx.stopping()) return false;
     const fixing = [];
     for (const r of todo) {
-      if (reviewPassed(r.verdict, r.t.criteria)) set(ctx, r.t, 'completed');
+      if (reviewPassed(r.verdict)) set(ctx, r.t, 'completed');
       else if (!r.verdict) set(ctx, r.t, 'open', 'no usable review after 3 attempts');
       else if (entry(ctx, r.t).reviewRounds >= REVIEW_ROUNDS) set(ctx, r.t, 'open', `findings left after ${REVIEW_ROUNDS} review rounds`);
       else fixing.push(r);
@@ -333,7 +333,7 @@ export async function repair(ctx, { label, files: given, evidence: first, check 
       entry(ctx, t).summary = w.value.summary;
       const v = await review(ctx, { t, brief: composeBrief(env.spec, t, env.specPath), ev: evs.get(t.id) });
       if (ctx.state.tasks[t.id].state === 'committed') (ctx.reviewed ??= new Map()).set(t.id, v);
-      else if (v && !reviewPassed(v, t.criteria)) set(ctx, t, 'open', `needs fixes after the repair of ${label}`);
+      else if (v && !reviewPassed(v)) set(ctx, t, 'open', `needs fixes after the repair of ${label}`);
     });
     return 'fixed';
   }
@@ -378,13 +378,13 @@ async function gate(ctx, env, t) {
     if (ctx.stopping()) return;
     if (fixed !== 'fixed') { set(ctx, t, 'failed', `gate failed (${ev.why})`); return; }
   }
-  const v = await ctx.readCall({
+  const v = withCriteria(await ctx.readCall({
     stage: 'waves', role: 'gate', task: t.id, ...REVIEWER, validate: (x) => okGate(x, t.criteria),
-    input: [`# Gate review of Task ${t.n} (gate mode: the task has no files)`, composeBrief(env.spec, t, env.specPath), `## The Verify evidence\n\n${evidence(t.verify, ev)}`].join('\n\n'),
-  });
+    input: [`# Gate review of Task ${t.n} (gate mode: the task has no files)`, composeBrief(env.spec, t, env.specPath), criteriaList(t.criteria), `## The Verify evidence\n\n${evidence(t.verify, ev)}`].join('\n\n'),
+  }), t.criteria);
   if (ctx.stopping()) return;
   if (v) ctx.write(`task-${t.n}.review.json`, `${JSON.stringify(v, null, 2)}\n`);
-  const proven = !!v && t.criteria.every((c) => v.ac.find((a) => sameCriterion(a.criterion, c)).proven);
+  const proven = !!v && v.ac.every((a) => a.proven);
   set(ctx, t, proven ? 'completed' : 'open', proven ? null : v ? 'the gate output does not show every criterion' : 'no usable gate review after 3 attempts');
 }
 
