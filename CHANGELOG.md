@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.4](https://github.com/Sultan1993/foureyes/compare/v1.7.3...v1.7.4) (2026-12-19)
+
+
+### Features
+
+* build gives a blocked writer the files its spec forgot ([#36](https://github.com/Sultan1993/foureyes/issues/36)) ([138bc93](https://github.com/Sultan1993/foureyes/commit/138bc93158b92c8f294c3c21950fe73915c4a4b5))
+
 ## [1.7.3](https://github.com/Sultan1993/foureyes/compare/v1.7.2...v1.7.3) (2026-12-19)
 
 
