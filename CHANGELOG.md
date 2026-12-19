@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.3](https://github.com/Sultan1993/foureyes/compare/v1.7.2...v1.7.3) (2026-12-19)
+
+
+### Bug Fixes
+
+* build matches review criteria by number; specs list every file a task breaks ([#34](https://github.com/Sultan1993/foureyes/issues/34)) ([f446a62](https://github.com/Sultan1993/foureyes/commit/f446a62e8ad25684b86315735545589f52fcc4b8))
+
 ## [1.7.2](https://github.com/Sultan1993/foureyes/compare/v1.7.1...v1.7.2) (2026-12-15)
 
 
