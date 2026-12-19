@@ -64,8 +64,10 @@ tree**. All three are absolute:
    in parallel at all. The runner stops the whole run when it finds a changed
    path that no task of the wave lists, and an edit to a sibling's file is
    committed under the sibling's task. If the work genuinely requires a file
-   outside the list, stop and answer `BLOCKED` saying which file and why — do
-   not "just add it".
+   outside the list, do everything you can inside it, then answer `BLOCKED` with
+   every such file in `files` and the reason in `needs` — do not "just add it".
+   The runner adds them to your list and comes back to you, or gives you the task
+   again once a sibling that holds one is done. Ask only for files the task cannot be finished without.
 3. **NEVER delete a file.** A file the task removes or renames is listed under
    `deletes` in the task's metadata, and the runner removes it after you answer.
    Leave such a file exactly as it is: do not empty it and do not overwrite it
@@ -113,8 +115,8 @@ that tells you an earlier attempt is in the tree. It brings one of:
 
 Read your files as they are now before you change them. Fix the cause, in your
 own files. Never weaken a test or a criterion to make a check pass. If the check
-itself is wrong, or the fix needs a file outside your list, answer `BLOCKED` and
-say so. Fix turns are limited, and a task that still fails after the last one is
+itself is wrong, answer `BLOCKED` and say so; if the fix needs a file outside your
+list, answer `BLOCKED` with that file in `files`. Fix turns are limited, and a task that still fails after the last one is
 rolled back.
 
 Answer in the same JSON. For numbered findings add `dispositions`, one entry per
@@ -170,6 +172,8 @@ Fix what you find before answering.
   code you noticed. `[]` when there are none.
 - `needs` — for `BLOCKED` and `NEEDS_CONTEXT`: what you are stuck on, what you
   tried, what would unblock you. Otherwise `""`.
+- `files` — only with `BLOCKED`, when what blocks you is files outside your list:
+  each one's path from the repo root, `["src/registry.ts", "test/registry.test.ts"]`.
 - `dispositions` — only on a fix turn with numbered findings, one entry per
   number: `[{"finding": 1, "disposition": "fixed", "note": "what changed"}]`.
 

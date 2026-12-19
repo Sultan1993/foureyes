@@ -524,6 +524,100 @@ test('a review with no ac entries does not pass the task: it is unusable and the
   fx.ctx.close();
 });
 
+// ---- files the spec forgot ----
+const need = (...files) => ({ ...BLOCKED, needs: `cannot finish without ${files}`, files });
+
+test('a blocked writer gets the file it names: same session, committed with its task, shown to its reviewer; a later wave may list the same file', async () => {
+  const fx = fixture(() => ({
+    tasks: [{ files: ['a1.txt'] }, { files: ['shared.txt'], blockedBy: [1] }],
+    files: { 'shared.txt': 'old\n' },
+    script: { write1: [{ ...put('a1.txt', '1'), out: need('./shared.txt', 'new.txt') }, { writes: [{ path: 'shared.txt', content: 'one\n' }, { path: 'new.txt', content: 'n\n' }] }], write2: [put('shared.txt', 'two\n')] },
+  }));
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  assert.deepEqual([fx.state(1), fx.state(2)], ['completed', 'completed'], fx.reason(1));
+  const [first, again, ...rest] = fx.calls('write1');
+  assert.equal(rest.length, 0);
+  assert.equal(again.model, first.model);
+  assert.ok(again.resume, 'the writer goes on in its own session');
+  assert.match(again.stdin, /^# Files added: Task 1\n[\s\S]*- shared\.txt\n- new\.txt\n/);
+  assert.deepEqual(fx.pathsOf('task 0 1'), ['a1.txt', 'new.txt', 'shared.txt']);
+  assert.match(fx.calls('review1')[0].stdin, /## Files added by the runner\n[\s\S]*- shared\.txt\n- new\.txt/);
+  assert.ok(!fx.calls('review2')[0].stdin.includes('## Files added by the runner'));
+  assert.deepEqual(fx.ctx.state.tasks[0].extra, ['shared.txt', 'new.txt']);
+  assert.equal(fx.status(), '');
+  fx.ctx.close();
+});
+
+test('a file is not added when it steers agents, is the runner\'s own or unsafe, or there are too many', async () => {
+  const asks = { 3: ['CLAUDE.md'], 4: ['../out.txt'], 5: ['docs/spec.md'], 6: ['x1', 'x2', 'x3', 'x4', 'x5', 'x6'], 7: ['b.txt', '.claude/settings.json'] };
+  const fx = fixture(() => ({
+    tasks: [1, 2, 3, 4, 5, 6, 7].map((n) => ({ files: [`a${n}.txt`] })),
+    script: { write1: [put('a1.txt', '1')], write2: [put('a2.txt', '2')], ...Object.fromEntries(Object.entries(asks).map(([n, f]) => [`write${n}`, [{ out: need(...f) }, { out: need(...f) }]])) },
+  }));
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7].map(fx.state), ['completed', 'completed', 'failed', 'failed', 'failed', 'failed', 'failed']);
+  for (const n of Object.keys(asks)) { assert.equal(fx.calls(`write${n}`).length, 2, `task ${n}`); assert.equal(fx.ctx.state.tasks[n - 1].extra, undefined, `task ${n}`); }
+  const log = fx.runFile('run.log');
+  for (const why of ['task 3: files not added: CLAUDE.md steers agents', 'task 4: files not added: ../out.txt: contains ..', "task 5: files not added: docs/spec.md is the runner's own", 'task 6: files not added: more than 5 files beyond its list', 'task 7: files not added: .claude/settings.json steers agents']) assert.ok(log.includes(why), why);
+  assert.equal(fx.status(), '');
+  fx.ctx.close();
+});
+
+test('tasks of one wave that need the same file take turns: each waits a wave, and one that can never get it fails', async () => {
+  const ask = (n, delayMs = 0) => ({ ...put(`a${n}.txt`, n), out: need('shared.txt'), delayMs });
+  const write = (n) => ({ writes: [{ path: `a${n}.txt`, content: n }, { path: 'shared.txt', content: `by ${n}\n` }] });
+  const fx = fixture(() => ({
+    tasks: [{ files: ['a1.txt', 'shared.txt'] }, { files: ['a2.txt'] }, { files: ['a3.txt'] }, { files: ['a4.txt'], blockedBy: [2] }],
+    files: { 'shared.txt': 'old\n' },
+    script: { write1: [put('shared.txt', 'by 1\n')], write2: [ask('2'), ask('2'), write('2')], write3: [ask('3'), ask('3', 800), ask('3'), write('3')], write4: [put('a4.txt', '4')] },
+  }));
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  assert.deepEqual([1, 2, 3, 4].map(fx.state), ['completed', 'completed', 'completed', 'completed'], fx.runFile('run.log'));
+  assert.match(fx.runFile('run.log'), /task 2: pending \(waits for shared\.txt, which another task of its wave held\)/);
+  assert.ok(fx.calls('write2').concat(fx.calls('write3')).every((c) => c.model === 'sonnet'), 'waiting costs no re-dispatch one tier up');
+  for (const n of [1, 2]) assert.ok(fx.pathsOf(`task ${n} 1`).includes('shared.txt'));
+  assert.equal(fx.status(), '');
+  fx.ctx.close();
+
+  const stuckOne = fixture(() => ({
+    tasks: [{ files: ['a1.txt'] }, { files: ['a2.txt'] }], files: {},
+    script: { write1: [{ out: need('a2.txt') }], write2: [{ out: need('a1.txt') }] },
+  }));
+  assert.equal(await m.execPhase(stuckOne.ctx), 'continue');
+  assert.deepEqual([stuckOne.state(1), stuckOne.state(2)], ['failed', 'failed'], 'a wave that finished nothing is not repeated');
+  stuckOne.ctx.close();
+});
+
+test('a fix turn can ask for a file too; a task that fails after all leaves the added file as it was', async () => {
+  const fx = fixture(() => ({
+    tasks: [{ files: ['a1.txt'], verify: 'grep -q new shared.txt' }, { files: ['a2.txt'] }],
+    files: { 'shared.txt': 'old\n', 'other.txt': 'old\n' },
+    script: {
+      write1: [put('a1.txt', '1'), put('shared.txt', 'new\n')], fix1: [{ out: need('shared.txt') }],
+      write2: [{ ...put('a2.txt', '2'), out: need('other.txt') }, { ...put('other.txt', 'half done\n'), out: BLOCKED }, { out: BLOCKED }],
+    },
+  }));
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  assert.deepEqual([fx.state(1), fx.state(2)], ['completed', 'failed'], fx.reason(1));
+  assert.deepEqual(fx.pathsOf('task 0 1'), ['a1.txt', 'shared.txt']);
+  assert.equal(fx.read('other.txt'), 'old\n');
+  assert.ok(!fx.has('a2.txt'));
+  assert.equal(fx.status(), '');
+  fx.ctx.close();
+});
+
+test('recovery: a task killed after it got a file starts again from its listed files, and the added file is put back', async () => {
+  const fx = fixture(() => ({ tasks: [{ files: ['a1.txt'] }, { files: ['shared.txt'] }], files: { 'shared.txt': 'old\n' }, script: { write1: [put('a1.txt', '1')], write2: [put('shared.txt', 'two\n')] } }));
+  fx.ctx.state.tasks[0] = { state: 'writing', session: 's', fixRounds: 0, reviewRounds: 0, reason: null, extra: ['shared.txt'] };
+  writeFileSync(join(fx.wt, 'shared.txt'), 'half done\n');
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  assert.deepEqual([fx.state(1), fx.state(2)], ['completed', 'completed'], fx.reason(1));
+  assert.deepEqual(fx.pathsOf('task 0 1'), ['a1.txt']);
+  assert.equal(fx.ctx.state.tasks[0].extra, undefined);
+  assert.equal(fx.read('shared.txt'), 'two\n');
+  fx.ctx.close();
+});
+
 test('BLOCKED is re-dispatched once one tier up; no change fails; dependants are skipped; one progress commit per wave', async () => {
   const fx = fixture(() => ({
     tasks: [

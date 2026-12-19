@@ -19,9 +19,11 @@ const readJson = (p) => JSON.parse(readFileSync(p, 'utf8'));
 const critiqueOf = (specPath) => (/\.md$/.test(specPath) ? specPath.replace(/(-design)?\.md$/, '-critique.md') : `${specPath}-critique.md`);
 
 // The runner's own bookkeeping files change in its docs/progress/code-seam commits, never in a task's; reviewers must not count them as scope drift.
+const added = (st) => Object.entries(st.tasks ?? {}).filter(([, t]) => t.extra?.length && ['committed', 'reviewing', 'completed', 'open'].includes(t.state)).map(([id, t]) => `Task ${Number(id) + 1}: ${t.extra.join(', ')}`);
 const runnerOwned = (st) => {
+  const more = added(st).length ? `FILES ADDED BY THE RUNNER (a task could not be finished without them; they count as part of its file scope): ${added(st).join('; ')}\n` : '';
   const p = [st.specPath, st.specPath && `${st.specPath}.tasks.json`, st.specPath && critiqueOf(st.specPath), st.approachesPath].filter(Boolean);
-  return p.length ? `RUNNER-OWNED FILES (updated by the build runner itself, outside every task's file scope): ${p.join(', ')}\n` : '';
+  return (p.length ? `RUNNER-OWNED FILES (updated by the build runner itself, outside every task's file scope): ${p.join(', ')}\n` : '') + more;
 };
 const heavy = (f) => f.severity !== 'Minor';
 
@@ -33,7 +35,7 @@ function load(ctx) {
   const tasksJson = JSON.parse(mirrorText);
   const tasks = parseTasks(tasksJson).map((t, i) => {
     const f = t.fence ?? {};
-    return { ...t, n: t.id + 1, raw: tasksJson.tasks[i], verify: f.verifyCommand, criteria: f.acceptanceCriteria ?? [], files: (f.files ?? []).map(normalizePath) };
+    return { ...t, n: t.id + 1, raw: tasksJson.tasks[i], verify: f.verifyCommand, criteria: f.acceptanceCriteria ?? [], files: [...(f.files ?? []).map(normalizePath), ...(ctx.state.tasks[t.id]?.extra ?? [])] };
   });
   return { spec: readFileSync(specAbs, 'utf8'), specPath: ctx.state.specPath, mirror, mirrorText, tasksJson, tasks, byId: new Map(tasks.map((t) => [t.id, t])) };
 }
@@ -353,6 +355,7 @@ function report(ctx, env) {
   const pick = existsSync(join(ctx.runDir, 'pick.json')) ? readJson(join(ctx.runDir, 'pick.json')) : null;
   const defaults = [
     ...(pick ? [`approach ${pick.chosen} chosen by ${pick.by}`, ...pick.assumptions.map((a) => `assumption: ${a}`)] : []),
+    ...added(state).map((x) => `files added beyond the spec's list, because the writer was blocked without them: ${x}`),
     ...(state.sol.spec === 'not-required' ? ['the handed-in spec went to execution with no Sol spec round'] : []),
     ...(ctx.opts.skipCritics ? ['--skip-critics: no Sol step ran'] : []),
   ];

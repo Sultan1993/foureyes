@@ -147,6 +147,15 @@ test('a clean code round: one code-seam commit with the log block, a green pass,
   fx.ctx.close();
 });
 
+test('a file the runner added is in the report and in what Codex is told', async () => {
+  const fx = fixture({ script: { codex: [verdict()] } });
+  fx.ctx.state.tasks[0].extra = ['seed.txt'];
+  await m.closePhase(fx.ctx);
+  assert.ok(fx.report().defaults.some((d) => /^files added beyond the spec's list.*: Task 1: seed\.txt$/.test(d)), JSON.stringify(fx.report().defaults));
+  assert.ok(fx.calls().some((c) => c.name !== 'claude' && /FILES ADDED BY THE RUNNER .*: Task 1: seed\.txt/.test(c.stdin)), 'the code critic is told');
+  fx.ctx.close();
+});
+
 test('--skip-critics makes no Codex call and exits 3; an unavailable seam exits 3 though the spec seam ran', async () => {
   const skip = fixture({ opts: { skipCritics: true }, script: { codex: [verdict()] } });
   await m.closePhase(skip.ctx);

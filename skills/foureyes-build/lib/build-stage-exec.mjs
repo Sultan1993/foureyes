@@ -8,9 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { PARALLEL } from '../../foureyes-review/lib/review-run.mjs';
 import { parseTasks, normalizePath } from './plan-viz.mjs';
 import {
-  FIX_ROUNDS, REVIEW_ROUNDS, TIER, resolveModel, schedule, composeBrief, strayPaths, stepsDone, okImplementer, okReview, reviewPassed, okGate, criteriaList, withCriteria,
+  FIX_ROUNDS, REVIEW_ROUNDS, TIER, resolveModel, schedule, composeBrief, strayPaths, stepsDone, okImplementer, okReview, reviewPassed, okGate, criteriaList, withCriteria, surfacePaths,
 } from './build-exec.mjs';
-import { BuildError, EXIT } from './build-core.mjs';
+import { BuildError, EXIT, checkPaths, docPaths } from './build-core.mjs';
 
 // The one command an implementer may run: its own task's Verify through run-verify.mjs (same lock, hooks and shell).
 const RUN_VERIFY = fileURLToPath(new URL('./run-verify.mjs', import.meta.url));
@@ -24,6 +24,7 @@ function ownVerify(ctx, t) {
 // Decided by the smoke record (docs/foureyes/specs/2026-12-10-build-v2-smoke.md): RESUME: ok.
 const RESUME = true;
 const REPAIR_ATTEMPTS = 2;
+const EXTRA_MAX = 5; // files the runner may add to one task
 const REVIEWER = { agent: 'foureyes-task-reviewer', model: 'sonnet' };
 const TERMINAL = ['completed', 'open', 'failed', 'skipped'];
 const IN_HEAD = ['committed', 'reviewing', 'completed', 'open'];
@@ -38,7 +39,7 @@ function load(ctx) {
     const f = t.fence ?? {};
     return {
       ...t, n: t.id + 1, raw: tasksJson.tasks[i], verify: f.verifyCommand, criteria: f.acceptanceCriteria ?? [],
-      files: (f.files ?? []).map(normalizePath), deletes: (f.deletes ?? []).map(normalizePath),
+      files: [...(f.files ?? []).map(normalizePath), ...(ctx.state.tasks[t.id]?.extra ?? [])], deletes: (f.deletes ?? []).map(normalizePath),
     };
   });
   return { spec: readFileSync(specAbs, 'utf8'), specPath: ctx.state.specPath, mirror, mirrorText, tasksJson, tasks, byId: new Map(tasks.map((t) => [t.id, t])) };
@@ -152,8 +153,14 @@ export async function verifyAll(ctx, commands) {
 }
 
 // ---- writers ----
-const newRec = (env, t) => ({
-  t, brief: composeBrief(env.spec, t, env.specPath), who: { agent: (TIER[t.fence?.modelTier] ?? TIER.standard).agent, model: resolveModel(t) },
+// The task's brief, naming the files the runner added to its list: its writer and its reviewer both work from it.
+function briefOf(ctx, env, t) {
+  const extra = ctx.state.tasks[t.id]?.extra ?? [];
+  return composeBrief(env.spec, t, env.specPath) + (extra.length ? `\n\n## Files added by the runner\n\nThe task could not be finished without these, so they count as part of its Files list:\n${extra.map((f) => `- ${f}`).join('\n')}` : '');
+}
+// wave: the records being written at the same time, this one included. waits: a file one of them holds.
+const newRec = (ctx, env, t) => ({
+  env, t, wave: [], waits: null, brief: briefOf(ctx, env, t), who: { agent: (TIER[t.fence?.modelTier] ?? TIER.standard).agent, model: resolveModel(t) },
   fixes: 0, ev: null, dead: null, rolledBack: false,
 });
 const went = (w) => !!w && ['DONE', 'DONE_WITH_CONCERNS'].includes(w.value.status);
@@ -161,6 +168,62 @@ const stuck = (w) => (w ? `${w.value.status}: ${w.value.needs || w.value.summary
 function took(ctx, r, w) {
   if (went(w)) Object.assign(entry(ctx, r.t), { session: w.session, summary: w.value.summary });
   else r.dead = stuck(w);
+}
+
+// The task goes back to pending with its listed files alone: the next waves are planned from those, so another task may
+// hold the added ones. Its tree is put back by the caller.
+function release(ctx, t) {
+  const s = entry(ctx, t);
+  t.files = t.files.filter((p) => !s.extra?.includes(p));
+  delete s.extra;
+  Object.assign(s, { state: 'pending', session: null });
+}
+
+// A writer blocked on files outside its list names them. All of them are added to the task, or none: a file a task
+// of the same wave holds, one that steers agents, or a path the run may not write leaves the writer blocked; in the
+// first case alone the task waits for the next wave.
+function grant(ctx, r, w) {
+  if (w?.value.status !== 'BLOCKED') return [];
+  const { t } = r;
+  const s = entry(ctx, t);
+  const ask = [...new Set((w.value.files ?? []).map(normalizePath))].filter((p) => !t.files.includes(p));
+  if (!ask.length) return [];
+  const held = r.wave.filter((x) => x !== r).flatMap((x) => x.t.files);
+  const runners = [...docPaths(ctx.state), ...outputs(ctx)];
+  const taken = (list) => ask.find((p) => list.some((o) => under(p, o)));
+  const unsafe = checkPaths(ctx, { tasks: [{ id: t.id, description: `\`\`\`json:metadata\n${JSON.stringify({ files: [...t.files, ...ask] })}\n\`\`\`` }] })[0];
+  const why = (unsafe && unsafe.detail)
+    || (taken(runners) && `${taken(runners)} is the runner's own`)
+    || (surfacePaths(ask).length && `${surfacePaths(ask)[0]} steers agents`)
+    || ((s.extra?.length ?? 0) + ask.length > EXTRA_MAX && `more than ${EXTRA_MAX} files beyond its list`)
+    || ((r.waits = taken(held) ?? null) && `${r.waits} belongs to another task of this wave`);
+  if (why) { ctx.log(`task ${t.n}: files not added: ${why}`); return []; }
+  s.extra = [...(s.extra ?? []), ...ask];
+  t.files.push(...ask);
+  r.brief = briefOf(ctx, r.env, t);
+  ctx.write(`task-${t.n}.brief.md`, r.brief);
+  ctx.log(`task ${t.n}: files added beyond its list: ${ask.join(', ')}`);
+  ctx.save();
+  return ask;
+}
+
+// A further turn of the task's writer, in its session; without one it runs cold with the brief.
+function turn(ctx, r, session, head, text, close) {
+  const { t } = r;
+  const own = ownVerify(ctx, t);
+  const input = `# ${head}: Task ${t.n}\n\n${text}\n\n${own.line}\n\n${close}, then answer in the same JSON as before.`;
+  return ctx.writeCall({
+    stage: 'waves', role: 'fix', task: t.id, ...r.who, files: t.files, verify: own.cmd, session, validate: okImplementer,
+    input: session ? input : `${input}\n\nThis is a new session and your earlier attempt is in the tree. The assignment was:\n\n${r.brief}`,
+  });
+}
+
+// The answer once no more files are added. It ends: every round adds a file, at most EXTRA_MAX in all.
+async function withFiles(ctx, r, w) {
+  for (let got; !ctx.stopping() && (got = grant(ctx, r, w)).length;) {
+    w = await turn(ctx, r, RESUME ? w.session : null, 'Files added', `You were blocked on files outside your Files list. The runner added them, so they are yours to edit now:\n${got.map((f) => `- ${f}`).join('\n')}`, 'Finish the task');
+  }
+  return w;
 }
 
 // Step 1 for one task: the writer call, and one re-dispatch one tier up when it is blocked or gave no usable answer.
@@ -173,37 +236,31 @@ async function write(ctx, r, cold) {
     stage: 'waves', role, task: t.id, ...r.who, files: t.files, verify: own.cmd, validate: okImplementer,
     input: `# Your assignment: Task ${t.n} only\n\n${r.brief}\n\n${own.line}${note ? `\n\nNote: ${note}` : ''}`,
   });
-  let w = await call('implementer', cold && 'an earlier, interrupted attempt may have left partial work in your files. Read them as they are before you write.');
-  if (!went(w) && !ctx.stopping()) {
+  let w = await withFiles(ctx, r, await call('implementer', cold && 'an earlier, interrupted attempt may have left partial work in your files. Read them as they are before you write.'));
+  if (!went(w) && !r.waits && !ctx.stopping()) {
     ctx.log(`task ${t.n}: ${stuck(w)}; one re-dispatch on ${TIER.frontier.model}`);
     r.who = TIER.frontier;
-    w = await call('implementer-up', `an earlier attempt on another model ended with ${stuck(w)}. Its partial work may be in your files: read them as they are before you write.`);
+    w = await withFiles(ctx, r, await call('implementer-up', `an earlier attempt on another model ended with ${stuck(w)}. Its partial work may be in your files: read them as they are before you write.`));
   }
   took(ctx, r, w);
 }
 
-// A fix turn resumes the task's session; without one it runs cold with the brief.
 async function fixTurn(ctx, r, problem) {
-  const { t } = r;
-  const session = RESUME ? entry(ctx, t).session : null;
-  const own = ownVerify(ctx, t);
-  const text = `# Fix turn: Task ${t.n}\n\n${problem}\n\n${own.line}\n\nFix the cause in your own files, then answer in the same JSON as before.`;
-  took(ctx, r, await ctx.writeCall({
-    stage: 'waves', role: 'fix', task: t.id, ...r.who, files: t.files, verify: own.cmd, session, validate: okImplementer,
-    input: session ? text : `${text}\n\nThis is a new session and your earlier attempt is in the tree. The assignment was:\n\n${r.brief}`,
-  }));
+  const session = RESUME ? entry(ctx, r.t).session : null;
+  took(ctx, r, await withFiles(ctx, r, await turn(ctx, r, session, 'Fix turn', problem, 'Fix the cause in your own files')));
 }
 
 // Steps 4 to 6 after a write phase: Verify one task at a time, fix turns for the failures, then every task that
 // is blocked or out of fix rounds is put back to HEAD with its patch saved. After a rollback every survivor is
 // verified again; it ends with a pass that rolled nothing back. Resolves false when the run is stopping.
-async function settle(ctx, recs, allowed) {
+async function settle(ctx, recs) {
+  const allowed = () => recs.flatMap((r) => r.t.files); // a fix turn may add files
   let todo = recs.filter((r) => !r.dead);
   for (;;) {
     while (todo.length) {
       for (const r of todo) {
         if (ctx.stopping()) return false;
-        r.ev = await runCheck(ctx, r.t.verify, `task-${r.t.n}.verify.txt`, allowed, r.t.files);
+        r.ev = await runCheck(ctx, r.t.verify, `task-${r.t.n}.verify.txt`, allowed(), r.t.files);
       }
       if (ctx.stopping()) return false;
       const failed = todo.filter((r) => !r.ev.ok);
@@ -216,7 +273,7 @@ async function settle(ctx, recs, allowed) {
         return fixTurn(ctx, r, `The runner ran this task's Verify command and it failed.\n\n${evidence(r.t.verify, r.ev)}`);
       });
       if (ctx.stopping()) return false;
-      halt(ctx, allowed);
+      halt(ctx, allowed());
       applyDeletes(ctx, todo);
       todo = todo.filter((r) => !r.dead);
     }
@@ -273,16 +330,15 @@ async function reviews(ctx, recs) {
       else if (entry(ctx, r.t).reviewRounds >= REVIEW_ROUNDS) set(ctx, r.t, 'open', `findings left after ${REVIEW_ROUNDS} review rounds`);
       else fixing.push(r);
     }
-    const allowed = fixing.flatMap((r) => r.t.files);
     await pool(fixing, (r) => {
       entry(ctx, r.t).reviewRounds += 1;
-      Object.assign(r, { fixes: 0, dead: null, rolledBack: false });
+      Object.assign(r, { fixes: 0, dead: null, rolledBack: false, waits: null, wave: fixing });
       return fixTurn(ctx, r, `The review of your task found:\n\n${findingsText(r.verdict)}`);
     });
     if (ctx.stopping()) return false;
-    if (fixing.length) halt(ctx, allowed);
+    if (fixing.length) halt(ctx, fixing.flatMap((r) => r.t.files));
     applyDeletes(ctx, fixing);
-    if (!await settle(ctx, fixing, allowed)) return false;
+    if (!await settle(ctx, fixing)) return false;
     todo = [];
     for (const r of fixing) {
       // a fix that is blocked or whose Verify keeps failing was discarded back to the task's last commit by settle
@@ -331,7 +387,7 @@ export async function repair(ctx, { label, files: given, evidence: first, check 
     // verdict for the wave's review step instead of being reviewed twice.
     await pool(touched, async (t) => {
       entry(ctx, t).summary = w.value.summary;
-      const v = await review(ctx, { t, brief: composeBrief(env.spec, t, env.specPath), ev: evs.get(t.id) });
+      const v = await review(ctx, { t, brief: briefOf(ctx, env, t), ev: evs.get(t.id) });
       if (ctx.state.tasks[t.id].state === 'committed') (ctx.reviewed ??= new Map()).set(t.id, v);
       else if (v && !reviewPassed(v)) set(ctx, t, 'open', `needs fixes after the repair of ${label}`);
     });
@@ -391,21 +447,27 @@ async function gate(ctx, env, t) {
 // The ten steps. Resolves false when the run is stopping; an outside-check failure throws.
 async function wave(ctx, env, tasks, cold) {
   const gates = tasks.filter((t) => !t.files.length);
-  const recs = tasks.filter((t) => t.files.length).map((t) => newRec(env, t));
-  const allowed = recs.flatMap((r) => r.t.files);
+  const recs = tasks.filter((t) => t.files.length).map((t) => newRec(ctx, env, t));
+  for (const r of recs) r.wave = recs;
   ctx.log(`wave: tasks ${tasks.map((t) => t.n).join(', ')}`);
   for (const r of recs) set(ctx, r.t, 'writing');
   await pool(recs, (r) => write(ctx, r, cold.has(r.t.id))); // 1
   if (ctx.stopping()) return false;
-  if (recs.length) halt(ctx, allowed); // 2
+  if (recs.length) halt(ctx, recs.flatMap((r) => r.t.files)); // 2
   applyDeletes(ctx, recs); // 3
   for (const r of recs) if (!r.dead) set(ctx, r.t, 'verifying');
-  if (!await settle(ctx, recs, allowed)) return false; // 4 to 6
+  if (!await settle(ctx, recs)) return false; // 4 to 6
   const committed = [];
   for (const r of recs) { // 7
-    if (r.dead) set(ctx, r.t, 'failed', r.dead);
-    else if (!ctx.commit({ kind: 'task', task: r.t.id, n: 1, paths: r.t.files, message: r.t.subject })) set(ctx, r.t, 'failed', 'no-change: the task changed none of its files');
+    if (r.dead) continue;
+    if (!ctx.commit({ kind: 'task', task: r.t.id, n: 1, paths: r.t.files, message: r.t.subject })) set(ctx, r.t, 'failed', 'no-change: the task changed none of its files');
     else { set(ctx, r.t, 'committed'); committed.push(r); }
+  }
+  for (const r of recs.filter((x) => x.dead)) {
+    // it waits only behind a wave that finished a task, so the waiting ends
+    if (!r.waits || !committed.length) { set(ctx, r.t, 'failed', r.dead); continue; }
+    release(ctx, r.t);
+    set(ctx, r.t, 'pending', `waits for ${r.waits}, which another task of its wave held`);
   }
   if (committed.length) await barrier(ctx, committed.flatMap((r) => r.t.files)); // 8
   for (const g of gates) { // 9
@@ -459,8 +521,12 @@ async function run(ctx) {
     if (done.some((x) => x.kind === 'task' && x.task === t.id)) {
       if (['writing', 'verifying'].includes(s.state)) s.state = 'committed'; // the commit landed before the state moved
       s.reviewRounds = Math.max(s.reviewRounds, done.filter((x) => x.kind === 'review-fix' && x.task === t.id).length);
-      back.push(newRec(env, t));
-    } else if (s.state !== 'pending') { cold.add(t.id); Object.assign(s, { state: 'pending', session: null }); }
+      back.push(newRec(ctx, env, t));
+    } else if (s.state !== 'pending') {
+      cold.add(t.id);
+      restore(ctx, s.extra ?? []);
+      release(ctx, t);
+    }
   }
   // An uncommitted change in the files of a task that is already in HEAD is what a killed review fix or repair left.
   restore(ctx, [...new Set(env.tasks.filter((t) => inHead(ctx, t) || back.some((r) => r.t === t)).flatMap((t) => t.files))]);

@@ -235,7 +235,8 @@ was. Give the user:
 - every `AC: <criterion> — PROVEN BY <evidence>` line as written, and every
   `AC: <criterion> — UNPROVEN` line. Never drop an unproven criterion and never
   restate one as proven;
-- `## Sol` in one line, and `## Assumptions and defaults taken`;
+- `## Sol` in one line, and `## Assumptions and defaults taken`, with every file the
+  runner added beyond the spec's list;
 - `## Instruction surfaces changed`, when it lists anything: files that steer
   agents (settings, hooks, CLAUDE.md, skills) changed on this branch. Nothing in
   the run loaded them; they take effect once merged, so the user reads them
