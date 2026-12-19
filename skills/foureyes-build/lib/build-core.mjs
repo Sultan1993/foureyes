@@ -420,7 +420,7 @@ export function repoDirs(worktree, env) {
 }
 
 const inside = (p, dir) => p === dir || p.startsWith(dir + sep);
-const realish = (p) => { // real path of the nearest existing ancestor, plus the rest
+export const realish = (p) => { // real path of the nearest existing ancestor, plus the rest
   const rest = [];
   let cur = resolve(p);
   while (!existsSync(cur)) { rest.unshift(cur.slice(dirname(cur).length + 1)); cur = dirname(cur); }

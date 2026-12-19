@@ -169,7 +169,7 @@ export function okFix(x, findings) {
   return d.length === is.length && is.every(i => d.filter(e => e.finding === i).length === 1);
 }
 
-const SURFACE = /(^|\/)(CLAUDE\.md|AGENTS\.md|\.mcp\.json|SKILL\.md)$|(^|\/)(\.claude|\.codex|\.claude-plugin|hooks)\//;
+const SURFACE = /(^|\/)(CLAUDE\.md|AGENTS\.md|\.mcp\.json|SKILL\.md)$|(^|\/)(\.claude|\.codex|\.claude-plugin|hooks)\//i;
 
 export function surfacePaths(files) {
   return files.map(normalizePath).filter(f => SURFACE.test(f));

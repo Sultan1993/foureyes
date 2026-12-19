@@ -2,7 +2,7 @@
 // gates and reviews, plus the shared `repair` and `verifyAll`. Git, models and Verify are reached only through
 // the Ctx of build-core.mjs. Read from ctx.opts: serial, barrier, barrierOutput (string[]).
 // A task is numbered by its 0-based id in run.json and in commit trailers; run-dir file names use id + 1.
-import { existsSync, readFileSync, writeFileSync, rmSync, statSync, chmodSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, realpathSync, rmSync, statSync, chmodSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PARALLEL } from '../../foureyes-review/lib/review-run.mjs';
@@ -10,7 +10,7 @@ import { parseTasks, normalizePath } from './plan-viz.mjs';
 import {
   FIX_ROUNDS, REVIEW_ROUNDS, TIER, resolveModel, schedule, composeBrief, strayPaths, stepsDone, okImplementer, okReview, reviewPassed, okGate, criteriaList, withCriteria, surfacePaths,
 } from './build-exec.mjs';
-import { BuildError, EXIT, checkPaths, docPaths } from './build-core.mjs';
+import { BuildError, EXIT, checkPaths, docPaths, realish } from './build-core.mjs';
 
 // The one command an implementer may run: its own task's Verify through run-verify.mjs (same lock, hooks and shell).
 const RUN_VERIFY = fileURLToPath(new URL('./run-verify.mjs', import.meta.url));
@@ -186,13 +186,28 @@ function grant(ctx, r, w) {
   if (w?.value.status !== 'BLOCKED') return [];
   const { t } = r;
   const s = entry(ctx, t);
-  const ask = [...new Set((w.value.files ?? []).map(normalizePath))].filter((p) => !t.files.includes(p));
+  // checked as the writer spelled them: normalizing drops the trailing slash that gives a directory away
+  const raw = (w.value.files ?? []).filter((p) => !t.files.includes(normalizePath(p)));
+  const ask = [...new Set(raw.map(normalizePath))];
   if (!ask.length) return [];
+  // One file can be spelled in another case, and a path that does not exist yet can become the directory of another:
+  // paths clash when either lies under the other, in lower case.
+  const low = (p) => p.toLowerCase();
+  const clash = (a, b) => under(low(a), low(b)) || under(low(b), low(a));
+  const taken = (list) => ask.find((p) => list.some((o) => clash(p, o)));
   const held = r.wave.filter((x) => x !== r).flatMap((x) => x.t.files);
   const runners = [...docPaths(ctx.state), ...outputs(ctx)];
-  const taken = (list) => ask.find((p) => list.some((o) => under(p, o)));
-  const unsafe = checkPaths(ctx, { tasks: [{ id: t.id, description: `\`\`\`json:metadata\n${JSON.stringify({ files: [...t.files, ...ask] })}\n\`\`\`` }] })[0];
+  const mine = [...t.files, ...ask];
+  const twice = ask.find((p) => mine.some((o) => o !== p && clash(p, o)));
+  const tracked = ctx.git(['ls-files', '-z']).out.split('\0');
+  const respelled = ask.find((p) => !tracked.includes(p) && tracked.some((o) => low(o) === low(p)));
+  const linked = ask.find((p) => low(relative(realpathSync(ctx.worktree), realish(join(ctx.worktree, p)))) !== low(p));
+  const unsafe = checkPaths(ctx, { tasks: [{ id: t.id, description: `\`\`\`json:metadata\n${JSON.stringify({ files: [...t.files, ...raw] })}\n\`\`\`` }] })[0];
   const why = (unsafe && unsafe.detail)
+    || (respelled && `${respelled} differs only by case from a file of the repository`)
+    || (linked && `${linked} goes through a link`)
+    || (twice && `${twice} overlaps another path of the task`)
+    || (taken(ctx.state.untracked) && `${taken(ctx.state.untracked)} was untracked when the run started`)
     || (taken(runners) && `${taken(runners)} is the runner's own`)
     || (surfacePaths(ask).length && `${surfacePaths(ask)[0]} steers agents`)
     || ((s.extra?.length ?? 0) + ask.length > EXTRA_MAX && `more than ${EXTRA_MAX} files beyond its list`)
@@ -222,6 +237,12 @@ function turn(ctx, r, session, head, text, close) {
 async function withFiles(ctx, r, w) {
   for (let got; !ctx.stopping() && (got = grant(ctx, r, w)).length;) {
     w = await turn(ctx, r, RESUME ? w.session : null, 'Files added', `You were blocked on files outside your Files list. The runner added them, so they are yours to edit now:\n${got.map((f) => `- ${f}`).join('\n')}`, 'Finish the task');
+  }
+  // a path added as a file and written as a directory: nothing else can lie in it (see grant), so it goes
+  for (const p of entry(ctx, r.t).extra ?? []) {
+    if (!statSync(join(ctx.worktree, p), { throwIfNoEntry: false })?.isDirectory()) continue;
+    rmSync(join(ctx.worktree, p), { recursive: true });
+    return { session: null, value: { status: 'BLOCKED', summary: '', concerns: [], needs: `${p} was added as a file and written as a directory` } };
   }
   return w;
 }
@@ -340,11 +361,22 @@ async function reviews(ctx, recs) {
     applyDeletes(ctx, fixing);
     if (!await settle(ctx, fixing)) return false;
     todo = [];
+    const waiting = [];
     for (const r of fixing) {
       // a fix that is blocked or whose Verify keeps failing was discarded back to the task's last commit by settle
       const sha = !r.dead && ctx.commit({ kind: 'review-fix', task: r.t.id, n: nextN(ctx, 'review-fix', r.t.id), paths: r.t.files, message: `${r.t.subject}: review fix` });
       if (sha) todo.push(r);
+      else if (r.dead && r.waits) waiting.push(r);
       else set(ctx, r.t, 'open', r.dead ? `review fix discarded: ${r.dead}` : 'the review fix changed nothing');
+    }
+    // A fix that needed a file of another fix is tried again on the same verdict, behind a batch that committed one.
+    const again = todo.length > 0;
+    for (const r of waiting) {
+      if (!again) { set(ctx, r.t, 'open', `review fix discarded: ${r.dead}`); continue; }
+      ctx.log(`task ${r.t.n}: its review fix waits for ${r.waits}`);
+      entry(ctx, r.t).reviewRounds -= 1;
+      (ctx.reviewed ??= new Map()).set(r.t.id, r.verdict);
+      todo.push(r);
     }
   }
   return true;

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as m from './build-stage-exec.mjs';
@@ -603,6 +603,68 @@ test('a fix turn can ask for a file too; a task that fails after all leaves the 
   assert.equal(fx.read('other.txt'), 'old\n');
   assert.ok(!fx.has('a2.txt'));
   assert.equal(fx.status(), '');
+  fx.ctx.close();
+});
+
+test('a folder, another spelling or an overlap never gets a task a file of another task', async () => {
+  const asks = { 2: ['newmodule/'], 3: ['newmodule'], 4: ['SRC.txt'], 5: ['claude.md'], 6: ['a6.txt/x'], 7: ['docs'], 8: ['link/in.txt'] };
+  const fx = fixture(() => ({
+    tasks: [{ files: ['newmodule/index.txt'] }, ...[2, 3, 4, 5, 6, 7, 8].map((n) => ({ files: [`a${n}.txt`] })), { files: ['real/in.txt'] }],
+    files: { 'src.txt': 'old\n' },
+    script: { write1: [{ ...put('newmodule/index.txt', 'i'), delayMs: 1500 }], write9: [put('real/in.txt', 'r')], ...Object.fromEntries(Object.entries(asks).map(([n, f]) => [`write${n}`, Array(4).fill({ out: need(...f) })])) },
+  }));
+  mkdirSync(join(fx.wt, 'real')); writeFileSync(join(fx.wt, 'real/keep.txt'), 'k\n'); symlinkSync('real', join(fx.wt, 'link'));
+  sh(fx.wt, 'add', '.'); sh(fx.wt, 'commit', '-q', '-m', 'link'); fx.ctx.state.headSha = sh(fx.wt, 'rev-parse', 'HEAD');
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  const log = fx.runFile('run.log');
+  assert.deepEqual(fx.pathsOf('task 0 1'), ['newmodule/index.txt'], log);
+  assert.deepEqual(fx.pathsOf('task 8 1'), ['real/in.txt']);
+  for (const why of ['task 2: files not added: newmodule/: trailing slash', 'task 3: files not added: newmodule belongs to another task of this wave', 'task 4: files not added: SRC.txt differs only by case', 'task 5: files not added: claude.md steers agents', 'task 6: files not added: a6.txt/x', 'task 7: files not added: docs: is a directory', 'task 8: files not added: link/in.txt goes through a link']) assert.ok(log.includes(why), `${why}\n${log}`);
+  for (const n of [2, 3, 4, 5, 6, 7, 8]) assert.equal(fx.state(n), 'failed', `task ${n}`);
+  assert.equal(fx.read('src.txt'), 'old\n');
+  assert.equal(fx.status(), '');
+  fx.ctx.close();
+});
+
+test('a path added as a file and written as a directory is removed and the task fails, with the run going on', async () => {
+  const fx = fixture(() => ({
+    tasks: [{ files: ['a1.txt'] }, { files: ['a2.txt'] }],
+    script: { write1: [{ out: need('extra') }, { writes: [{ path: 'a1.txt', content: '1' }, { path: 'extra/x.txt', content: 'x' }] }, { out: BLOCKED }], write2: [put('a2.txt', '2')] },
+  }));
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  assert.deepEqual([fx.state(1), fx.state(2)], ['failed', 'completed'], fx.reason(1));
+  assert.ok(!fx.has('extra'));
+  assert.equal(fx.status(), '');
+  fx.ctx.close();
+});
+
+test('review fixes that need the same file take turns; the file is in the review-fix commit; a fix that never gets there leaves it as it was', async () => {
+  const fx = fixture(() => ({
+    tasks: [{ files: ['a1.txt'] }, { files: ['a2.txt'] }, { files: ['a3.txt'] }],
+    files: { 'shared.txt': 'old\n', 'other.txt': 'old\n' },
+    script: {
+      write1: [put('a1.txt', '1'), put('shared.txt', 'by 1\n')], write2: [put('a2.txt', '2'), put('shared.txt', 'by 1 and 2\n')],
+      write3: [put('a3.txt', '3'), { ...put('other.txt', 'half done\n'), out: BLOCKED }],
+      review1: [{ out: needsFixes('register 1') }], review2: [{ out: needsFixes('register 2') }], review3: [{ out: needsFixes('x') }],
+      fix1: [{ out: need('shared.txt') }], fix2: [{ out: need('shared.txt'), delayMs: 600 }, { out: need('shared.txt') }], fix3: [{ out: need('other.txt') }],
+    },
+  }));
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  const log = fx.runFile('run.log');
+  assert.deepEqual([1, 2, 3].map(fx.state), ['completed', 'completed', 'open'], log);
+  assert.match(log, /task 2: its review fix waits for shared\.txt/);
+  for (const n of [0, 1]) assert.deepEqual(fx.pathsOf(`review-fix ${n} 1`), ['shared.txt']);
+  assert.equal(fx.calls('review2').length, 2, 'the waiting fix keeps its verdict: no review is repeated for it');
+  assert.equal(fx.read('shared.txt'), 'by 1 and 2\n');
+  assert.equal(fx.read('other.txt'), 'old\n');
+
+  // killed while its review fix was half written: the added file is put back and the reviewer is told of it again
+  Object.assign(fx.ctx.state.tasks[0], { state: 'reviewing' });
+  writeFileSync(join(fx.wt, 'shared.txt'), 'half done\n');
+  assert.equal(await m.execPhase(fx.ctx), 'continue');
+  assert.equal(fx.read('shared.txt'), 'by 1 and 2\n');
+  assert.match(fx.calls('review1').at(-1).stdin, /## Files added by the runner\n[\s\S]*- shared\.txt/);
+  assert.equal(fx.state(1), 'completed');
   fx.ctx.close();
 });
 
