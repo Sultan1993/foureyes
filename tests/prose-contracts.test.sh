@@ -507,6 +507,8 @@ done
 IM="$AG/foureyes-implementer.md"
 check "34i implementers run only their own Verify and never delete" \
   'has "$IM" "it runs only that" && has "$IM" "Without Bash you run nothing" && has "$IM" "NEVER delete a file" && ! grep "^tools:" "$IM" | grep -q "Bash"'
+check "34p a blocked implementer names the files it needs" \
+  'has "$IM" "answer .BLOCKED. with every such file in .files." && grep -q "^- .files. — only with .BLOCKED." "$IM"'
 check "34j implementers know a fix turn and answer with the implementer JSON" \
   'grep -q "^## A fix turn" "$IM" && grep -q "^{\"status\": \"DONE\", \"summary\": .*\"concerns\": \[\], \"needs\": " "$IM" && grep -q "\"dispositions\"\|\`dispositions\`" "$IM"'
 TR="$AG/foureyes-task-reviewer.md"

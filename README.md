@@ -279,6 +279,11 @@ mistakes, not against a hostile brief.
 - **Runner-owned git runs no hooks** (`core.hooksPath=/dev/null`, literal
   pathspecs), and every commit is limited to the files its task lists. Models never
   run git.
+- **A file the spec forgot.** A writer blocked on files outside its list names them,
+  and the runner adds them; when a task of the same wave holds one, the writer's task
+  waits for the next wave. At most five per task, never a file that steers agents (`CLAUDE.md`, skills, hooks). The task's
+  reviewer and Codex are told, and the report lists them under "Assumptions and
+  defaults taken".
 - **Dirty tree.** The runner refuses to start when a tracked file is modified or
   anything is staged (exit 2, `dirty-tree`).
 - **Sibling edits inside a wave.** With more than one task in a wave, the check

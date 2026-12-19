@@ -302,7 +302,7 @@ const CMD=[
  {id:'7',ph:'finish',t:'The task list and the plan page',a:['det'],
   d:'The task list is derived from the final spec and committed. The plan page, every task in the waves it will run in, is written into the run directory. With --spec-only the run ends here: nothing executed, nothing verified.'},
  {id:'8',ph:'act',t:'Run a wave of tasks at once',a:['impl'],par:1,
-  d:'Tasks whose file lists do not overlap run concurrently, at most four at a time (--serial runs one). Straightforward tasks go to a smaller, cheaper model; ones needing design judgement go to a larger one. Implementers may run only their own task&rsquo;s Verify and touch only their own files.'},
+  d:'Tasks whose file lists do not overlap run concurrently, at most four at a time (--serial runs one). Straightforward tasks go to a smaller, cheaper model; ones needing design judgement go to a larger one. Implementers may run only their own task&rsquo;s Verify and touch only their own files. A writer blocked on a file the spec forgot can ask for it: the script adds it when no task running at the same time holds it, and the report lists it.'},
  {id:'9',ph:'act',t:'Check, then commit each task',a:['det'],
   d:'The script checks that nothing outside the wave’s files changed, runs each task’s Verify command, and gives a failing task up to two fix turns. One commit per task, containing only that task’s files. A task that cannot be fixed is rolled back and listed as failed.'},
  {id:'10',ph:'review',t:'Review each task',a:['sub'],par:1,

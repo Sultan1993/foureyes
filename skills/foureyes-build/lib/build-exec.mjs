@@ -142,7 +142,8 @@ const plainCriterion = s => String(s).replace(/[`*"“”]/g, '').replace(/\s+/g
 export function okImplementer(x) {
   return isObj(x) && ['DONE', 'DONE_WITH_CONCERNS', 'BLOCKED', 'NEEDS_CONTEXT'].includes(x.status)
     && isStr(x.summary) && Array.isArray(x.concerns) && x.concerns.every(isStr)
-    && (x.needs === undefined || x.needs === null || isStr(x.needs));
+    && (x.needs === undefined || x.needs === null || isStr(x.needs))
+    && (x.files === undefined || x.files === null || (Array.isArray(x.files) && x.files.every(isStr)));
 }
 
 // One `ac` entry per number of `criteria`, the task's acceptance criteria.
@@ -168,7 +169,7 @@ export function okFix(x, findings) {
   return d.length === is.length && is.every(i => d.filter(e => e.finding === i).length === 1);
 }
 
-const SURFACE = /(^|\/)(CLAUDE\.md|AGENTS\.md|\.mcp\.json|SKILL\.md)$|(^|\/)(\.claude|\.codex|\.claude-plugin|hooks)\//;
+const SURFACE = /(^|\/)(CLAUDE\.md|AGENTS\.md|\.mcp\.json|SKILL\.md)$|(^|\/)(\.claude|\.codex|\.claude-plugin|hooks)\//i;
 
 export function surfacePaths(files) {
   return files.map(normalizePath).filter(f => SURFACE.test(f));
