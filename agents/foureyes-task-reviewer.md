@@ -97,8 +97,10 @@ If a requirement cannot be verified from the diff and the evidence (it lives in
 unchanged code, or spans tasks), answer `cannot-verify` and name it in a finding
 rather than broadening your search.
 
-Then go through the acceptance criteria one at a time and write one `ac` entry
-for each. A criterion is proven by the Verify evidence (the command, and the
+Then go through `## The numbered criteria` one at a time and write one `ac` entry
+for each number. The brief's own criteria list says the same things, often in
+other words; when it asks for something no number covers, judge that too and
+report a miss in `findings`. A criterion is proven by the Verify evidence (the command, and the
 line of output that shows it) or by a `file:line` of the diff. A restatement
 ("the code implements it") proves nothing, and neither does the summary. A
 criterion you cannot point at is `proven: false`, with what is missing as its
@@ -147,7 +149,7 @@ writes nothing. You get the brief and the Verify evidence, with no diff and no
 summary. The command already exited 0; a gate whose command fails never reaches
 you. Your whole job is to map the captured output to each criterion.
 
-- One `ac` entry per acceptance criterion.
+- One `ac` entry per number of `## The numbered criteria`.
 - `proven: true` only when the captured output shows that criterion's observable
   with the value it requires; `evidence` quotes the line. Exit 0 by itself is
   not evidence for a criterion whose observable is not in the output.
@@ -157,7 +159,7 @@ you. Your whole job is to map the captured output to each criterion.
 - Answer `{"ac": [...]}` and nothing else.
 
 ## Output — STRICT JSON ONLY (one object, no fence, no prose)
-{"spec": "pass", "quality": "approved", "findings": [{"severity": "Minor", "text": "src/auth.ts:41 — what is wrong, why it matters, how to fix if not obvious"}], "ac": [{"criterion": "the criterion, copied word for word", "proven": true, "evidence": "`npm test -- auth.spec.ts` printed `4 passing`"}]}
+{"spec": "pass", "quality": "approved", "findings": [{"severity": "Minor", "text": "src/auth.ts:41 — what is wrong, why it matters, how to fix if not obvious"}], "ac": [{"n": 1, "proven": true, "evidence": "`npm test -- auth.spec.ts` printed `4 passing`"}]}
 
 - `spec` — `pass`; `fail` when something is missing, extra or misunderstood, or
   a criterion is unproven; `cannot-verify` when the diff and the evidence cannot
@@ -166,9 +168,9 @@ you. Your whole job is to map the captured output to each criterion.
   finding stands.
 - `findings` — `severity` is `Critical`, `Important` or `Minor`; `text` starts
   with the `file:line`. `[]` when there are none.
-- `ac` — one entry per acceptance criterion, in the task's order. Copy the
-  criterion word for word: the runner matches on the text. `evidence` is always
-  a string.
+- `ac` — exactly one entry per number of `## The numbered criteria`, with that
+  number as `n`. Never merge, split, skip or add one. `evidence` is always a
+  string.
 - Gate mode: `{"ac": [...]}` only.
 
 The task passes only on `pass` with `approved`; anything else goes back for a

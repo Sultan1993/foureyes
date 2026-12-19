@@ -65,7 +65,7 @@ export function claude(c) {
     if (w.pidFile) writeFileSync(w.pidFile, String(process.pid));
     return { delayMs: w.delayMs || 0, out: { status: 'DONE', summary: 's', concerns: [], needs: '' }, writes: [{ path: w.path || ('f' + t[1] + '.txt'), content: w.content || ('task ' + t[1] + '\n') }] };
   }
-  if (/^# Review of Task/.test(head)) return { out: { spec: 'pass', quality: 'approved', findings: [], ac: [{ criterion: 'ok', proven: true, evidence: 'e' }] } };
+  if (/^# Review of Task/.test(head)) return { out: { spec: 'pass', quality: 'approved', findings: [], ac: [{ n: 1, proven: true, evidence: 'e' }] } };
   if (/^# History plan/.test(head) && s.plan) return { out: s.plan }; // without scenario.plan no plan is usable: the history stays raw
   return { out: { status: 'DONE', summary: 's', concerns: [], needs: '' } };
 }

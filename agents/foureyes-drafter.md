@@ -208,6 +208,15 @@ Task rules:
   and only that result counts. No criterion may need the implementer to run any
   other command, install something or generate a file with a tool, and a
   `Verify` must leave the worktree as it found it.
+- **`files` holds every file the change breaks, not only the ones it is about.** An
+  implementer may edit nothing else, so one missing file blocks the task and skips
+  all that depend on it. For each name a task adds, changes or removes (a type or
+  its cases, a signature, an event, a string, a route, a screen's output), search
+  the repo for what uses it and list what stops compiling or passing: callers;
+  code that must handle every case (an exhaustive `when` or `switch`, a mapper);
+  catalogs and registries, with the test that checks them; existing tests,
+  snapshots, fakes and shared test helpers. When two tasks of one wave need the
+  same such file, give it to one of them and order the other after it.
 - Every `files` entry is one file, relative to the repo root: no directory, no
   glob character, no `..`, nothing under `.git`, nothing git-ignored.
 - **A task that only VERIFIES declares `"files": []`.** A gate that runs checks and
